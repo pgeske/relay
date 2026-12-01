@@ -11,12 +11,13 @@ export const TASK_STAGES = ["idea", "research", "plan", "doing", "done"] as cons
 export type TaskStage = (typeof TASK_STAGES)[number];
 
 /**
- * What a task waits on: you (an answer, a decision), anyone else (a team, a reviewer, an approval),
- * or `progress`: nobody, because something is already moving it along on its own (a rollout, CI,
- * the agent's own background job) and the agent picks it back up when that ends.
+ * What a task waits on: you (an answer, a decision), `others` (people you can bump: a reviewer,
+ * another team, an approval), `hold` (something unmovable you can't bump: a code freeze, a
+ * scheduled date, other tasks, CI, a rollout/bake), or legacy `progress` (treated as `hold`).
  */
-export const BLOCKERS = ["me", "others", "progress"] as const;
+export const BLOCKERS = ["me", "others", "hold", "progress"] as const;
 export type BlockedOn = (typeof BLOCKERS)[number];
+export type WaitKind = "people" | "hold";
 const BLOCKED_ON_CHECK = `CHECK (blocked_on IN (${BLOCKERS.map((on) => `'${on}'`).join(", ")}))`;
 
 export interface Task {
@@ -77,6 +78,7 @@ export type TaskEventKind =
   | "status"
   | "blocked"
   | "unblocked"
+  | "bumped"
   | "in-progress"
   | "plan"
   | "plan-approved"
@@ -267,6 +269,12 @@ export function createTaskTables(db: Database): void {
     basis TEXT NOT NULL,
     at TEXT NOT NULL
   )`);
+  // Whether a "waiting on others" text describes people you can bump or an unmovable hold.
+  db.run(`CREATE TABLE IF NOT EXISTS wait_kinds (
+    text TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('people', 'hold')),
+    at TEXT NOT NULL
+  )`);
 }
 
 function toTask(row: TaskRow): Task {
@@ -361,6 +369,8 @@ export interface TaskReport {
   stage?: TaskStage;
   status?: string;
   blocked: { on: BlockedOn; reason: string | null } | null;
+  /** Resets `blockedAt` to `at` (and records a bump in history) even when the task stays on the same blocker. */
+  resetWait?: boolean;
   auto?: boolean;
   at: string;
 }
@@ -371,8 +381,9 @@ export function reportTask(db: Database, id: number, report: TaskReport): Task {
     if (!task) throw new Error(`no task T-${id}`);
     const stage = report.stage ?? task.stage;
     const blocked = report.blocked;
-    // A block that goes on keeps the time it started, so the card can say how long it's been waiting.
-    const blockedAt = blocked ? (task.blockedOn === blocked.on ? task.blockedAt : report.at) : null;
+    // A block that goes on keeps the time it started, so the card can say how long it's been waiting,
+    // unless the caller explicitly reset the wait clock (e.g. after bumping).
+    const blockedAt = blocked ? (task.blockedOn === blocked.on && !report.resetWait ? task.blockedAt : report.at) : null;
     db.query(
       `UPDATE tasks SET stage = $stage, status = $status, status_at = $statusAt, blocked_on = $blockedOn, blocked_reason = $blockedReason,
          blocked_at = $blockedAt, updated_at = $at, finished_at = NULL, done_at = $doneAt,
@@ -393,8 +404,24 @@ export function reportTask(db: Database, id: number, report: TaskReport): Task {
     const auto = report.auto === true;
     if (stage !== task.stage) addEvent(db, id, report.at, stage === "done" ? "done" : task.stage === "done" ? "reopened" : "stage", stage, null, auto);
     if (report.status !== undefined) addEvent(db, id, report.at, "status", stage, report.status, auto);
-    if (blocked && (task.blockedOn !== blocked.on || task.blockedReason !== blocked.reason)) addEvent(db, id, report.at, blocked.on === "progress" ? "in-progress" : "blocked", stage, blocked.reason, auto);
+    if (report.resetWait && blocked) {
+      addEvent(db, id, report.at, "bumped", stage, blocked.reason, auto);
+    } else if (blocked && (task.blockedOn !== blocked.on || task.blockedReason !== blocked.reason)) {
+      addEvent(db, id, report.at, blocked.on === "progress" ? "in-progress" : "blocked", stage, blocked.reason, auto);
+    }
     if (!blocked && task.blockedOn && task.blockedOn !== "progress") addEvent(db, id, report.at, "unblocked", stage, null, auto);
+    return getTask(db, id)!;
+  })();
+}
+
+/** Records that you bumped the people this task waits on, restarting its 24h wait clock. */
+export function bumpTask(db: Database, id: number, at: string, fallbackReason: string | null = null): Task {
+  return db.transaction(() => {
+    const task = getTask(db, id);
+    if (!task) throw new Error(`no task T-${id}`);
+    const reason = task.blockedOn === "others" ? task.blockedReason : (task.blockedReason ?? fallbackReason);
+    db.query("UPDATE tasks SET blocked_on = 'others', blocked_reason = ?, blocked_at = ?, updated_at = ? WHERE id = ?").run(reason, at, at, id);
+    addEvent(db, id, at, "bumped", task.stage, reason);
     return getTask(db, id)!;
   })();
 }
@@ -671,6 +698,20 @@ export function titleReviews(db: Database): Map<number, TitleReview> {
 
 export function saveTitleReview(db: Database, taskId: number, basis: string, at: string): void {
   db.query("INSERT OR REPLACE INTO task_title_reviews (task_id, basis, at) VALUES (?, ?, ?)").run(taskId, basis, at);
+}
+
+/** Cached classifications of waiting-on-others texts into `people` (bumpable) vs `hold` (unmovable). */
+export function waitKinds(db: Database): Map<string, WaitKind> {
+  return new Map(db.query<{ text: string; kind: WaitKind }, []>("SELECT text, kind FROM wait_kinds").all().map((row) => [row.text, row.kind]));
+}
+
+/** Keeps classifications written since `keepSince`, replacing any for the same texts. */
+export function saveWaitKinds(db: Database, kinds: Map<string, WaitKind>, at: string, keepSince: string): void {
+  db.transaction(() => {
+    db.query("DELETE FROM wait_kinds WHERE at < ?").run(keepSince);
+    const insert = db.query("INSERT OR REPLACE INTO wait_kinds (text, kind, at) VALUES (?, ?, ?)");
+    for (const [text, kind] of kinds) insert.run(text, kind, at);
+  })();
 }
 
 /** Each task's history, newest first, keyed by task id. */

@@ -11,14 +11,17 @@ import {
   listTasks,
   placeTasks,
   saveTextBriefs,
+  saveWaitKinds,
   saveWorkstreamSummaries,
   taskRef,
   taskRelations,
   taskWorkstreams,
   textBriefs,
+  waitKinds,
   workstreamSummaries,
   type Task,
   type TaskRelations,
+  type WaitKind,
 } from "./taskStore.ts";
 
 /**
@@ -251,6 +254,55 @@ export async function briefTexts(db: Database, ask: Ask, now: Date): Promise<voi
   if (briefs.size > 0) notifyBoardChanged();
 }
 
+// Wait classification
+
+/** The text that says what a task is waiting on, for classifying people vs unmovable hold. */
+export function waitText(task: Pick<Task, "blockedReason" | "status">): string | null {
+  return task.blockedReason?.trim() || task.status?.trim() || null;
+}
+
+/** Open tasks marked `others` whose wait text hasn't been classified yet. */
+export function textsToClassify(tasks: Task[], known: Map<string, WaitKind>): string[] {
+  const texts = new Set<string>();
+  for (const task of tasks) {
+    if (task.stage === "done" || task.blockedOn !== "others") continue;
+    const text = waitText(task);
+    if (text && !known.has(text)) texts.add(text);
+  }
+  return [...texts].slice(0, BRIEF_BATCH);
+}
+
+export function waitKindPrompt(texts: string[]): string {
+  const numbered = texts.map((text, index) => `${index + 1}. ${text}`).join("\n");
+  return `Each line below says what a paused task on someone's board is waiting on. For each one, say whether it waits on people they could bump, or on something unmovable they just have to wait out.
+
+${numbered}
+
+- "people": waiting on a person or team to review, approve, answer, grant access, or make a change — bumping them after a day would help. If it waits on both people (like PR reviews) and an unmovable event (like a freeze), pick "people" when getting the people's review now still helps.
+- "hold": waiting on something you can't bump — a code freeze, a scheduled date or window, other tasks or sub-streams finishing first, CI running, a deploy or rollout baking, or a background job.
+
+Reply with only a JSON object mapping each number to "people" or "hold", like {"1": "people", "2": "hold"}.`;
+}
+
+export function parseWaitKinds(reply: string, texts: string[]): Map<string, WaitKind> {
+  const answer = jsonObject(reply);
+  const kinds = new Map<string, WaitKind>();
+  if (!answer) return kinds;
+  texts.forEach((text, index) => {
+    const kind = answer[String(index + 1)];
+    if (kind === "people" || kind === "hold") kinds.set(text, kind);
+  });
+  return kinds;
+}
+
+export async function classifyWaits(db: Database, ask: Ask, now: Date): Promise<void> {
+  const texts = textsToClassify(listTasks(db), waitKinds(db));
+  if (texts.length === 0) return;
+  const kinds = parseWaitKinds(await ask(waitKindPrompt(texts)), texts);
+  saveWaitKinds(db, kinds, now.toISOString(), new Date(now.getTime() - BRIEF_KEPT_MS).toISOString());
+  if (kinds.size > 0) notifyBoardChanged();
+}
+
 // Summaries
 
 /** A task as a summary reads it: its title, the part it's in, and where it stands, in plain words. */
@@ -262,7 +314,7 @@ function describeTask(task: Task, part: string | undefined): string {
   else if (task.approvePlan && task.plan && !task.planApprovedAt) parts.push("plan waiting for the user's approval");
   else if (task.blockedOn === "me") parts.push(`waiting on the user: ${task.blockedReason ?? "no reason given"}`);
   else if (task.blockedOn === "others") parts.push(`waiting on others: ${task.blockedReason ?? "no reason given"}`);
-  else if (task.blockedOn === "progress") parts.push(`moving on its own: ${task.blockedReason ?? "no reason given"}`);
+  else if (task.blockedOn === "hold" || task.blockedOn === "progress") parts.push(`on hold: ${task.blockedReason ?? "no reason given"}`);
   return `- ${part ? `[${part}] ` : ""}${task.title} (${parts.join("; ")})`;
 }
 
@@ -350,6 +402,7 @@ const STEPS = [
   { name: "refining task titles", run: refineTaskTitles, model: "fast" },
   { name: "grouping tasks", run: groupTasks, model: "main" },
   { name: "shortening status lines", run: briefTexts, model: "fast" },
+  { name: "classifying waits", run: classifyWaits, model: "fast" },
   { name: "summarizing workstreams", run: summarizeWorkstreams, model: "fast" },
 ] as const;
 

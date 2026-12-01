@@ -30,8 +30,9 @@ test("a model answer is read out of prose or a code fence, and one the board can
   // While the agent works, what it waits on isn't asked, so an answer naming it anyway doesn't count.
   expect(parseStatusDecision('{"accurate": false, "stage": "doing", "status": "Fixing tests", "waiting_on": "me", "reason": "?"}', "working")).toMatchObject({ waitingOn: null, reason: null });
   expect(parseStatusDecision("I can't tell", "stopped")).toBeNull();
-  // Legacy "progress" from a model answer normalizes to "others" so idle sessions never show purple.
-  expect(parseStatusDecision('{"accurate": false, "stage": "doing", "status": "Upgrading the staging cluster", "waiting_on": "progress", "reason": "Upgrade underway"}', "stopped")).toMatchObject({ waitingOn: "others", reason: "Upgrade underway" });
+  // "hold" is accepted for unmovable waits, and legacy "progress" normalizes to "hold".
+  expect(parseStatusDecision('{"accurate": false, "stage": "doing", "status": "Waiting on freeze", "waiting_on": "hold", "reason": "Code freeze until Monday"}', "stopped")).toMatchObject({ waitingOn: "hold", reason: "Code freeze until Monday" });
+  expect(parseStatusDecision('{"accurate": false, "stage": "doing", "status": "Upgrading the staging cluster", "waiting_on": "progress", "reason": "Upgrade underway"}', "stopped")).toMatchObject({ waitingOn: "hold", reason: "Upgrade underway" });
 });
 
 test("a stopped agent's forgotten blocker lands on the card marked as relay's, until the agent reports itself", () => {
@@ -65,6 +66,14 @@ test("while the agent works, a refresh moves the stage and status but keeps what
   expect(getTask(db, id)).toMatchObject({ stage: "doing", status: "Applying in staging", blockedOn: "others", blockedReason: "Storage team approval", blockedAt: "2026-11-04T10:05:00Z" });
 });
 
+test("while the agent works, an unmovable hold is also kept", () => {
+  const db = openBoardStore(":memory:");
+  const { id } = createTask(db, { ...base, stage: "doing" });
+  const seen = reportTask(db, id, { blocked: { on: "hold", reason: "Code freeze until Monday" }, at: "2026-11-04T10:05:00Z" });
+  applyStatusDecision(db, seen, { accurate: false, stage: "doing", status: "Checking freeze status", waitingOn: null, reason: null }, null, "2026-11-04T10:30:00Z");
+  expect(getTask(db, id)).toMatchObject({ blockedOn: "hold", blockedReason: "Code freeze until Monday", blockedAt: "2026-11-04T10:05:00Z" });
+});
+
 test("a working agent isn't waiting on you or a legacy progress block, so a refresh clears them", () => {
   const db = openBoardStore(":memory:");
   const { id } = createTask(db, base);
@@ -93,6 +102,8 @@ test("only a last step that told the board what this task waits on, and went thr
   const blocked = bash('relay task update --blocked-on others --reason "CI"');
   expect(agentSaidWhatItWaitsOn([said("user", "go"), blocked, said("assistant", "Waiting on CI.")], 1)).toBe(true);
   expect(agentSaidWhatItWaitsOn([said("user", "go"), bash('relay task update T-1 --blocked-on me --reason "?"')], 1)).toBe(true);
+  expect(agentSaidWhatItWaitsOn([said("user", "go"), bash('relay task update --blocked-on hold --reason "Code freeze"')], 1)).toBe(true);
+  expect(agentSaidWhatItWaitsOn([said("user", "go"), bash('relay task update --bumped')], 1)).toBe(true);
   // A report that named no blocker, or work after the report, leaves the stop to check.
   expect(agentSaidWhatItWaitsOn([said("user", "go"), bash('relay task update --status "PR open"'), said("assistant", "Waiting on CI.")], 1)).toBe(false);
   expect(agentSaidWhatItWaitsOn([said("user", "go"), blocked, bash("gh pr checks 12")], 1)).toBe(false);

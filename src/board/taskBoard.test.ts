@@ -91,13 +91,17 @@ describe("whose move a task waits on", () => {
     expect(placeTask(task(), [session("idle")], prs, now)).toMatchObject({ turn: "you", reason: "Run agent review on api#2" });
   });
 
-  test("an approved PR that can't merge yet needs you only when someone has to fix something", () => {
-    const approved = (ci: "failed" | "running" | "passed", mergeBlocker: string | null = null) => [{ ref: "acme/api#1", lane: "approved-blocked" as const, ci, mergeBlocker }];
-    expect(placeTask(task(), [session("idle")], approved("running"), now)).toMatchObject({ turn: "others", reason: "api#1: CI running" });
+  test("an approved PR that can't merge yet distinguishes your fix, missing approvals, and unmovable holds", () => {
+    const approved = (ci: "failed" | "running" | "passed", mergeBlocker: string | null = null, waitingSince: string | null = null) => [
+      { ref: "acme/api#1", lane: "approved-blocked" as const, ci, mergeBlocker, waitingSince },
+    ];
+    expect(placeTask(task(), [session("idle")], approved("running"), now)).toMatchObject({ turn: "hold", reason: "api#1: CI running" });
     expect(placeTask(task(), [session("idle")], approved("failed"), now)).toMatchObject({ turn: "you", reason: "Fix CI on api#1" });
     expect(placeTask(task(), [session("idle")], approved("passed", "Merge conflicts"), now)).toMatchObject({ turn: "you", reason: "Resolve conflicts on api#1" });
     expect(placeTask(task(), [session("idle")], approved("passed", "Behind its base branch"), now)).toMatchObject({ turn: "you", reason: "Update api#1 from base branch" });
-    expect(placeTask(task(), [session("idle")], approved("passed", "Blocked by branch rules"), now)).toMatchObject({ turn: "others", reason: "api#1: blocked by branch rules" });
+    expect(placeTask(task(), [session("idle")], approved("passed", "Blocked by branch rules"), now)).toMatchObject({ turn: "hold", reason: "api#1: blocked by branch rules" });
+    expect(placeTask(task(), [session("idle")], approved("passed", "1 approval missing", minutesAgo(120)), now)).toMatchObject({ turn: "others", reason: "api#1: 1 approval missing" });
+    expect(placeTask(task(), [session("idle")], approved("passed", "1 approval missing", minutesAgo(26 * 60)), now)).toMatchObject({ turn: "bump", reason: "api#1: 1 approval missing", since: "1d" });
   });
 
   test("a PR with changes requested tells you to address its feedback", () => {
@@ -107,11 +111,48 @@ describe("whose move a task waits on", () => {
     });
   });
 
-  test("an idle session waiting on external progress (legacy progress block) shows as Waiting on others, not purple", () => {
+  test("unmovable waits (hold or legacy progress) stay On hold even after 24h", () => {
     const upgrading = task({ blockedOn: "progress", blockedReason: "Cluster upgrade in staging underway", blockedAt: minutesAgo(15) });
-    expect(placeTask(upgrading, [session("idle")], [], now)).toMatchObject({ turn: "others", reason: "Cluster upgrade in staging underway", since: "15m" });
+    expect(placeTask(upgrading, [session("idle")], [], now)).toMatchObject({ turn: "hold", reason: "Cluster upgrade in staging underway", since: "15m" });
+    const frozen = task({ blockedOn: "hold", blockedReason: "Code freeze until Monday", blockedAt: minutesAgo(48 * 60) });
+    expect(placeTask(frozen, [session("idle")], [], now)).toMatchObject({ turn: "hold", reason: "Code freeze until Monday", since: "2d" });
     // A PR you can merge still comes first.
     expect(placeTask(upgrading, [session("idle")], [{ ref: "acme/api#1", lane: "ready" }], now).turn).toBe("you");
+  });
+
+  test("waiting on people turns into Time to bump at 24h unless classified as hold or recently bumped on its PR", () => {
+    const fresh = task({ blockedOn: "others", blockedReason: "Waiting on Sam", blockedAt: minutesAgo(23 * 60) });
+    expect(placeTask(fresh, [session("idle")], [], now)).toMatchObject({ turn: "others", since: "23h" });
+
+    const stale = task({ blockedOn: "others", blockedReason: "Waiting on Sam", blockedAt: minutesAgo(24 * 60) });
+    expect(placeTask(stale, [session("idle")], [], now)).toMatchObject({ turn: "bump", since: "1d" });
+
+    // Classified as hold via waitKinds (e.g. existing DB row for a freeze): never nags to bump.
+    const legacyFreeze = task({ blockedOn: "others", blockedReason: "Freeze until Monday", blockedAt: minutesAgo(48 * 60) });
+    expect(placeTask(legacyFreeze, [session("idle")], [], now, new Map([["Freeze until Monday", "hold"]]))).toMatchObject({ turn: "hold", since: "2d" });
+
+    // Bumping all open human-review PRs on the PR board resets the task's wait clock.
+    const prBumped = placeTask(stale, [session("idle")], [{ ref: "acme/api#1", lane: "human-review", waitingSince: minutesAgo(30), lastBumpedAt: minutesAgo(30) }], now);
+    expect(prBumped).toMatchObject({ turn: "others", since: "30m" });
+
+    // A PR in human review without explicit blockedOn also flips to bump after 24h.
+    expect(placeTask(task(), [session("idle")], [{ ref: "acme/api#1", lane: "human-review", waitingSince: minutesAgo(25 * 60) }], now)).toMatchObject({
+      turn: "bump",
+      reason: "api#1 is waiting on reviewers",
+      since: "1d",
+    });
+  });
+
+  test("a task in Time to bump offers Bump (with a session) and Mark Bumped in its menu", () => {
+    const stale = task({ blockedOn: "others", blockedReason: "Waiting on Sam", blockedAt: minutesAgo(30 * 60) });
+    const withSession = boardOf([stale], [{ taskId: 1, info: session("idle") }]).columns.flatMap((c) => c.cards)[0];
+    expect(withSession.turn).toMatchObject({ id: "bump", label: "Time to bump", since: "1d" });
+    expect(withSession.steps.map((s) => s.action)).toEqual(["bump"]);
+    expect(withSession.menu.map((m) => m.action)).toContain("mark-bumped");
+
+    const noSession = boardOf([stale]).columns.flatMap((c) => c.cards)[0];
+    expect(noSession.steps).toEqual([]);
+    expect(noSession.menu.map((m) => m.action)).toContain("mark-bumped");
   });
 
   test("a session that moved on to another task doesn't count as working on this one", () => {
@@ -220,7 +261,7 @@ describe("the columns", () => {
     expect(Object.fromEntries(where)).toEqual({ 1: "idea", 2: "blocked", 3: "blocked", 4: "blocked", 5: "done", 6: "doing", 7: "blocked" });
   });
 
-  test("put your move on top, then what's moving, then others', then what's parked", () => {
+  test("put your move on top, then what's moving, then bumpable, then others', then holds, then what's parked", () => {
     const tasks = [
       task({ id: 1 }),
       task({ id: 2, blockedOn: "others", blockedAt: minutesAgo(5) }),
@@ -228,6 +269,8 @@ describe("the columns", () => {
       task({ id: 4 }),
       task({ id: 5, pausedAt: minutesAgo(5) }),
       task({ id: 6, blockedOn: "progress", blockedAt: minutesAgo(5) }),
+      task({ id: 7, blockedOn: "others", blockedAt: minutesAgo(30 * 60) }),
+      task({ id: 8, blockedOn: "hold", blockedAt: minutesAgo(48 * 60) }),
     ];
     const view = boardOf(tasks, [{ taskId: 4, info: { ...session("working"), sessionFile: "/sessions/4.jsonl" } }]);
     const cardsOf = (id: string) => view.columns.find((column) => column.id === id)!.cards.map((card) => [card.id, card.turn.id]);
@@ -237,8 +280,10 @@ describe("the columns", () => {
     ]);
     expect(cardsOf("blocked")).toEqual([
       [3, "you"],
+      [7, "bump"],
       [2, "others"],
-      [6, "others"],
+      [8, "hold"],
+      [6, "hold"],
       [5, "blocked"],
     ]);
   });
@@ -273,16 +318,19 @@ describe("the overview", () => {
     const oldest = task({ id: 1, blockedOn: "me", blockedReason: "Which region first?", blockedAt: minutesAgo(60) });
     const plan = task({ id: 2, plan: "1. Do it", planAt: minutesAgo(10) });
     const unblocker = task({ id: 3, blockedOn: "me", blockedReason: "Send the draft", blockedAt: minutesAgo(5) });
-    const waiting = task({ id: 4, blockedOn: "others", blockedReason: "Waiting on T-3" });
+    const waiting = task({ id: 4, blockedOn: "others", blockedReason: "Waiting on Sam", blockedAt: minutesAgo(30) });
+    const stale = task({ id: 5, blockedOn: "others", blockedReason: "Waiting on storage team", blockedAt: minutesAgo(36 * 60) });
+    const frozen = task({ id: 6, blockedOn: "hold", blockedReason: "Code freeze until Monday", blockedAt: minutesAgo(48 * 60) });
     const relations = new Map([[3, { dependsOn: [], neededBy: [{ id: 4, ref: "T-4", title: "Next step", shipped: false }] }]]);
 
-    const overview = boardWith([oldest, plan, unblocker, waiting], { relations, workstreams: new Map([[3, ["Search", "Indexing"]]]) }).overview;
+    const overview = boardWith([oldest, plan, unblocker, waiting, stale, frozen], { relations, workstreams: new Map([[3, ["Search", "Indexing"]]]) }).overview;
     expect(overview.upNext).toEqual([
       { id: 3, why: "Unblocks T-4 · Waiting 5m", workstream: "Search › Indexing" },
       { id: 2, why: "Takes a minute · Waiting 10m", workstream: null },
       { id: 1, why: "Waiting 1h", workstream: null },
     ]);
-    expect(overview.counts).toEqual({ moving: 0, waiting: 1, parked: 0 });
+    expect(overview.toBump).toEqual([5]);
+    expect(overview.counts).toEqual({ moving: 0, bump: 1, waiting: 1, hold: 1, parked: 0 });
   });
 
   test("groups open tasks into the workstreams relay found and their parts, the one needing you first and tasks in none last, with each row's short line", () => {
@@ -307,9 +355,9 @@ describe("the overview", () => {
       briefs: new Map([[long, "Waiting on Sam's approval"]]),
     });
     expect(view.overview.workstreams).toEqual([
-      { id: "Billing", name: "Billing", summary: null, taskIds: [2], parts: [], needsYou: 1, shipped: 0 },
-      { id: "Search", name: "Search", summary: "Index fix waits on Sam", taskIds: [5], parts: [{ id: "Search › Indexing", name: "Indexing", taskIds: [1] }], needsYou: 0, shipped: 1 },
-      { id: "", name: "Other", summary: null, taskIds: [3], parts: [], needsYou: 0, shipped: 0 },
+      { id: "Billing", name: "Billing", summary: null, taskIds: [2], parts: [], needsYou: 1, toBump: 0, shipped: 0 },
+      { id: "Search", name: "Search", summary: "Index fix waits on Sam", taskIds: [5], parts: [{ id: "Search › Indexing", name: "Indexing", taskIds: [1] }], needsYou: 0, toBump: 0, shipped: 1 },
+      { id: "", name: "Other", summary: null, taskIds: [3], parts: [], needsYou: 0, toBump: 0, shipped: 0 },
     ]);
     const brief = new Map(view.columns.flatMap((column) => column.cards).map((card) => [card.id, card.brief]));
     expect(brief.get(1)).toBe("Waiting on Sam's approval");

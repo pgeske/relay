@@ -206,7 +206,8 @@ struct TaskCardView: View {
             if let focus, role != .unrelated {
                 shape.strokeBorder(taskColor(focus.hue), lineWidth: 2)
             } else {
-                shape.strokeBorder(card.turn.needsYou ? card.turn.tint.opacity(hovering ? 0.6 : 0.4) : Color.primary.opacity(hovering ? 0.14 : 0.07), lineWidth: 1)
+                let highlighted = card.turn.needsYou || card.turn.needsBump
+                shape.strokeBorder(highlighted ? card.turn.tint.opacity(hovering ? 0.6 : 0.4) : Color.primary.opacity(hovering ? 0.14 : 0.07), lineWidth: 1)
             }
         }
         // While you look at one task's links, the cards it has nothing to do with step back.

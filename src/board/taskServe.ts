@@ -15,6 +15,7 @@ import { SESSION_ACTIONS, TASK_ACTIONS, primarySession, sessionsByTask, type Ses
 import { readSessionInfo } from "./taskCommand.ts";
 import {
   approvePlan,
+  bumpTask,
   changeDependency,
   createTask,
   deleteTask,
@@ -45,8 +46,8 @@ const FINISH_ASK =
 /** How the board's prompts ask an agent to say what it stops for, so "Needs you" only shows when the user really has a move. */
 const WAIT_ASK =
   "whenever you stop, say first what the task waits on: `relay task update --blocked-on me` only when nothing moves until I act, " +
-  "or `--blocked-on others` when it waits on someone or something else (reviewers, another team, CI, a rollout or bake).";
-
+  "`--blocked-on others` when it waits on people I can bump after 24h (reviewers, another team, an approval), " +
+  "or `--blocked-on hold` when it waits on something unmovable I can't bump (a code freeze, a scheduled date, other tasks, CI, a rollout or bake).";
 function startPrompt(task: Task): string {
   const plan = task.approvePlan
     ? "When you have a plan, record it with `relay task plan --summary -` (the plan on stdin, through a heredoc) and stop there: I approve it on the board before you carry it out."
@@ -74,8 +75,20 @@ function refreshPrompt(task: Task): string {
     `I pressed Refresh on ${taskRef(task.id)} on the relay board: its card may be out of date. Things may have changed outside this session since you last reported: ` +
     `I may have sent a Slack message you drafted or done something else you asked of me, and CI, reviewers, or other teams may have moved. ` +
     `Check where the task stands now by looking things up, not from memory, then bring the card up to date as the relay skill's Tasks section says: ` +
-    `\`relay task update --status "<where it stands>"\`, with \`--blocked-on me\` or \`--blocked-on others\` while it still waits, or \`relay task done --summary -\` if it's finished. ` +
+    `\`relay task update --status "<where it stands>"\`, with \`--blocked-on me\`, \`--blocked-on others\` (people you can bump), or \`--blocked-on hold\` (unmovable: freeze, date, other tasks, CI, bake) while it still waits, or \`relay task done --summary -\` if it's finished. ` +
     `If that frees you to carry on with work I already gave you the go-ahead for, carry on; otherwise just report.`
+  );
+}
+
+function bumpPrompt(task: Task): string {
+  const waiting = task.blockedReason ? ` (${task.blockedReason})` : "";
+  return (
+    `I pressed Bump on ${taskRef(task.id)} on the relay board: it has been waiting on others for over 24 hours${waiting}. ` +
+    `First check whether the people or pull requests it waits on have responded or moved (check Slack, GitHub, or wherever we're waiting). ` +
+    `If they responded and that unblocks you to carry on with work I already gave you the go-ahead for, carry on and update the card. ` +
+    `If we are still waiting on them, draft a short, polite bump in the right Slack thread or channel using the Slack draft tool (never send or schedule a message — only draft it for me to send), ` +
+    `record any PR bump with \`relay board approval <pr-url> --bumped ...\` if it's for a PR, ` +
+    `and reset the task's wait timer with \`relay task update --blocked-on others --bumped --reason "<what it still waits on>"\`.`
   );
 }
 
@@ -259,6 +272,12 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
         case "refresh":
           if (!followsSession(task)) return { status: 409, message: `${taskRef(id)} has nothing for its session to refresh` };
           break;
+        case "bump":
+          if (!followsSession(task)) return { status: 409, message: `${taskRef(id)} isn't waiting on others right now` };
+          break;
+        case "mark-bumped":
+          bumpTask(db, id, at);
+          return { status: 200, message: `Marked ${taskRef(id)} as bumped — wait timer reset` };
         case "resume":
           resumeTask(db, id, at);
           break;
@@ -279,14 +298,17 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
       return { status: 200, message: session ? await showSession(session.sessionFile, session.live, session.name) : await startTask(task) };
     }
     if (action === "ship" || action === "done") return { status: 200, message: await completeTask(id) };
-    const session = taskSession(id, await liveSessions(), action === "approve-plan" || action === "refresh");
+    const session = taskSession(id, await liveSessions(), action === "approve-plan" || action === "refresh" || action === "bump");
     if (!session) {
       if (action === "send-back") return { status: 200, message: `Sent ${taskRef(id)} back; it has no session to open` };
       return { status: 409, message: action === "approve-plan" ? `${taskRef(id)} has no session to carry out its plan` : `${taskRef(id)} has no session yet` };
     }
     if (action === "open" || action === "send-back") return { status: 200, message: await showSession(session.sessionFile, session.live, session.name) };
     if (action === "refresh") return { status: 200, message: await refreshTask(task, session) };
-
+    if (action === "bump") {
+      const reopened = await promptSession(session.sessionFile, session.live, session.name, bumpPrompt(task));
+      return { status: 200, message: `Asked "${session.name}" to check and draft a bump for ${taskRef(id)}${reopened ? " (reopened it in a new relay tab)" : ""}` };
+    }
     // approve-plan: only the plan you read. One revised since waits for you to read it.
     if (!task.plan || task.planApprovedAt) return { status: 409, message: `${taskRef(id)} has no plan waiting for approval` };
     const revision = target.plan;

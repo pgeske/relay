@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { openBoardStore } from "./store.ts";
-import { actionBriefKey, createTask, placeTasks, reportTask, taskWorkstreams, textBriefs, workstreamSummaries, type NewTask } from "./taskStore.ts";
-import { briefTexts, groupTasks, summarizeWorkstreams, type Ask } from "./workstreams.ts";
+import { actionBriefKey, createTask, placeTasks, reportTask, taskWorkstreams, textBriefs, waitKinds, workstreamSummaries, type NewTask } from "./taskStore.ts";
+import { briefTexts, classifyWaits, groupTasks, summarizeWorkstreams, type Ask } from "./workstreams.ts";
 
 const at = "2026-11-04T10:00:00Z";
 const now = new Date("2026-11-04T12:00:00Z");
@@ -83,6 +83,28 @@ test("needs-you reasons get an active action brief even when short, cached under
   expect(textBriefs(db).get(actionBriefKey(passive))).toBe("Review the draft outlines");
 
   await briefTexts(db, model, now);
+  expect(model.prompts).toHaveLength(1);
+});
+
+test("waiting-on-others texts are classified into people vs hold once, using status when blockedReason is empty", async () => {
+  const db = openBoardStore(":memory:");
+  const team = createTask(db, base).id;
+  reportTask(db, team, { blocked: { on: "others", reason: "Waiting on storage team review" }, at });
+  const freeze = createTask(db, base).id;
+  reportTask(db, freeze, { status: "PR approved; waiting for code freeze to end Monday", blocked: { on: "others", reason: null }, at });
+  const explicitHold = createTask(db, base).id;
+  reportTask(db, explicitHold, { blocked: { on: "hold", reason: "Already marked hold" }, at });
+
+  const model = fakeModel(`{"1": "people", "2": "hold"}`);
+  await classifyWaits(db, model, now);
+  expect(model.prompts[0]).toContain("1. Waiting on storage team review");
+  expect(model.prompts[0]).toContain("2. PR approved; waiting for code freeze to end Monday");
+  expect(model.prompts[0]).not.toContain("Already marked hold");
+  const kinds = waitKinds(db);
+  expect(kinds.get("Waiting on storage team review")).toBe("people");
+  expect(kinds.get("PR approved; waiting for code freeze to end Monday")).toBe("hold");
+
+  await classifyWaits(db, model, now);
   expect(model.prompts).toHaveLength(1);
 });
 

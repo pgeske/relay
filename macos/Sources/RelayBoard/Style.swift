@@ -88,7 +88,8 @@ extension BoardAction {
         switch action {
         case "review": "sparkle.magnifyingglass"
         case "ask-approval": "person.badge.plus"
-        case "bump": "bell"
+        case "bump": "bell.badge"
+        case "mark-bumped": "checkmark.circle"
         case "merge": "arrow.triangle.merge"
         case "fix-ci": "wrench.and.screwdriver"
         case "address-feedback": "text.bubble"
@@ -119,6 +120,7 @@ extension BoardAction {
         return switch action {
         case "review": .boardPurple
         case "address-feedback": .boardRed
+        case "bump": .boardAmber
         case "merge", "approve-plan", "ship": .boardGreen
         default: .boardBlue
         }
@@ -150,12 +152,14 @@ extension TaskColumn {
 }
 
 extension Turn {
-    /// Orange when it's your move, purple only while the agent is actively working, blue while waiting on others/external work, gray while parked.
+    /// Orange when it's your move, purple while the agent works, amber when it's time to bump people,
+    /// blue while waiting on people (<24h), gray while on hold or parked.
     var tint: Color {
         switch id {
         case "you": .boardOrange
         case "agent": .boardPurple
-        case "others", "progress": .boardBlue
+        case "bump": .boardAmber
+        case "others": .boardBlue
         case "done": .boardGreen
         default: .secondary
         }
@@ -165,13 +169,22 @@ extension Turn {
         switch id {
         case "you": "hand.raised.fill"
         case "agent": "sparkles"
-        case "progress": "arrow.triangle.2.circlepath"
+        case "bump": "bell.badge.fill"
         case "others": "hourglass"
+        case "hold", "progress": "pause.circle"
         case "blocked": "nosign"
         case "idle": "moon.zzz.fill"
         case "idea": "lightbulb.fill"
         case "done": "checkmark"
         default: "circle.fill"
+        }
+    }
+
+    var hint: String {
+        switch id {
+        case "bump": "Time to bump — waiting on others for 24h+"
+        case "hold": "On hold — waiting on something you can't bump"
+        default: label
         }
     }
 }

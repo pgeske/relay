@@ -40,11 +40,13 @@ A plan recorded again (revised) needs approving again. On a task that skips appr
 relay task update --blocked-on me --reason "Review the design doc"
 relay task update --blocked-on me --reason "Which datacenter should go first?"
 relay task update --blocked-on others --reason "Waiting on the storage team to approve the config change"
-relay task update --blocked-on others --reason "Cluster upgrade in staging underway; checking back when it finishes"
+relay task update --blocked-on hold --reason "Code freeze until Dec 7"
+relay task update --blocked-on others --bumped --reason "Bumped the storage team in #storage"
 ```
 
 - `--blocked-on me` means **nothing moves until the user acts**, and they can: answer a question, make a decision, send a message you drafted, log in. It puts the task in Blocked as **Needs you**, so use it only when you truly can't go on without them. Phrase `--reason` as an active next step telling them what to do ("Send the Slack draft", "Review the design doc") or a direct question, rather than passive phrasing like "Draft awaiting review".
-- `--blocked-on others` means nothing is running in this session while the task waits on someone or something else: a reviewer's approval, another team's answer or change, CI running, a rollout or bake, a background pipeline, an access grant. It puts the task in Blocked as **Waiting on others**.
+- `--blocked-on others` means the task waits on **people** who can be bumped if they don't respond: a reviewer's approval, another team's answer or change, an access grant. It shows as **Waiting on others** for the first 24 hours, then **Time to bump** so the user knows to follow up. Pass `--bumped` when you bump them to restart the 24-hour clock.
+- `--blocked-on hold` means the task waits on **something unmovable** you can't bump: a code freeze, a scheduled date or rollout window, other tasks or sub-streams finishing first, CI running, a deploy or bake. It shows as **On hold** and never nags to bump.
 - When that update is your last step before you stop, relay takes your word for it. Any update with neither clears the block, so repeat it while it holds.
 - Stopping because the work is finished? Run `relay task done` instead (below). Stopping after `relay task plan` needs nothing more.
 
@@ -64,7 +66,7 @@ EOF
 - The user can **block** a task on the board to set it aside: it moves to the Blocked column and stays there until they unblock it or you finish it. That's separate from `--blocked-on`, which is what you say it waits on.
 - `relay task depend T-12` records that this session's task depends on T-12; `relay task undepend T-12` removes the link. To name both tasks, use `relay task depend T-15 T-12` (T-15 depends on T-12). Links show on the board and in `relay task show`; they don't change the task's stage or whose turn it is.
 
-**When the board hands you a task** ("I started T-12 from the relay board"), this session is already on it: don't register it again. When the board asks you to track a session, register what it's working on with `relay task new`, or say it isn't a task. `relay task link <task>` puts this session on an existing task (say, a second session on the same work). `relay task show` prints this session's task; `relay task --json` lists them all, in a column per stage (`idea`, `research`, `plan`, `doing`, `ship`, `blocked`, `done`), each card's `turn` saying whose move it is (`you`, `agent`, `progress`, `others`, `blocked`, `idle`, `idea`, `done`), then `untracked` sessions.
+**When the board hands you a task** ("I started T-12 from the relay board"), this session is already on it: don't register it again. When the board asks you to track a session, register what it's working on with `relay task new`, or say it isn't a task. `relay task link <task>` puts this session on an existing task (say, a second session on the same work). `relay task show` prints this session's task; `relay task --json` lists them all, in a column per stage (`idea`, `research`, `plan`, `doing`, `ship`, `blocked`, `done`), each card's `turn` saying whose move it is (`you`, `agent`, `progress`, `bump`, `others`, `hold`, `blocked`, `idle`, `idea`, `done`), then `untracked` sessions.
 
 ## Pull requests
 
