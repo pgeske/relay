@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { askModel } from "./askModel.ts";
 import { jsonObject } from "./autoStatus.ts";
+import { refineTaskTitles } from "./autoTitle.ts";
 import { notifyBoardChanged, onWorkstreamsWake } from "./boardEvents.ts";
 import { loadBoardConfig } from "./config.ts";
 import { openBoardStore } from "./store.ts";
@@ -329,6 +330,7 @@ export async function summarizeWorkstreams(db: Database, ask: Ask, now: Date): P
 const GROUPING_MODEL = "@default";
 
 const STEPS = [
+  { name: "refining task titles", run: refineTaskTitles, model: "fast" },
   { name: "grouping tasks", run: groupTasks, model: "main" },
   { name: "shortening status lines", run: briefTexts, model: "fast" },
   { name: "summarizing workstreams", run: summarizeWorkstreams, model: "fast" },

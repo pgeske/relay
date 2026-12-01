@@ -30,6 +30,7 @@ function task(overrides: Partial<Task> = {}): Task {
     doneAt: null,
     pausedAt: null,
     autoReportedAt: null,
+    titleLocked: false,
     ...overrides,
   };
 }

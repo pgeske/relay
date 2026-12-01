@@ -344,6 +344,40 @@ export async function readMessagePage(
   return { messages: newestFirst.reverse(), hasMore, beforeFound };
 }
 
+export type ConversationTurn = { role: "user" | "assistant"; text: string };
+
+function extractTextContent(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const part of content) {
+    const block = asRecord(part);
+    if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text.trim());
+  }
+  return parts.join("\n\n");
+}
+
+/**
+ * Reads the active branch's user and assistant text turns, oldest first, skipping tool calls and
+ * results so even long sessions stay cheap to summarize from both ends.
+ */
+export async function readConversationText(filePath: string): Promise<ConversationTurn[]> {
+  const newestFirst: ConversationTurn[] = [];
+  const onActiveBranch = activeBranchFilter();
+  await scanLinesBackwards(filePath, (line) => {
+    const entry = parseJsonEntry(line);
+    if (!entry || !onActiveBranch(entry) || entry.type !== "message") return true;
+    const message = asRecord(entry.message);
+    if (!message) return true;
+    const role = message.role;
+    if (role !== "user" && role !== "assistant") return true;
+    const text = extractTextContent(message.content);
+    if (text) newestFirst.push({ role, text });
+    return true;
+  });
+  return newestFirst.reverse();
+}
+
 const IMAGE_EXTENSIONS: Record<string, string[]> = {
   "image/png": ["png"],
   "image/jpeg": ["jpg", "jpeg"],

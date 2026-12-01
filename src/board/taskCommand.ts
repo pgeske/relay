@@ -24,6 +24,7 @@ import {
   listTasks,
   parseTaskRef,
   recordPlan,
+  renameTask,
   reportTask,
   taskEvents,
   taskPrs,
@@ -51,12 +52,13 @@ Usage:
   relay task link <task>              Put this session on a task too
   relay task depend [<task>] <prerequisite>    Record that this task depends on another
   relay task undepend [<task>] <prerequisite>  Remove that dependency
-  relay task update [<task>] [--stage <stage>] [--status <text>]
+  relay task update [<task>] [--title <text>] [--stage <stage>] [--status <text>]
                     [--blocked-on me|others] [--reason <text>] [--pr <pr>]
-                                      Report where it stands. --blocked-on: stopped until you
-                                      (me) or someone/something else (others: reviewers, another
-                                      team, CI, a rollout) moves. An update with neither clears
-                                      it; --pr makes a PR part of it
+                                      Report where it stands. --title sets a clearer title;
+                                      --blocked-on: stopped until you (me) or someone/something
+                                      else (others: reviewers, another team, CI, a rollout) moves.
+                                      A status/stage update without --blocked-on clears it;
+                                      --pr makes a PR part of it
   relay task plan [<task>] --summary <text|->
                                       Record the plan; unless the task skips plan approval,
                                       it waits for you to approve it on the board
@@ -248,7 +250,11 @@ async function update(args: string[]): Promise<void> {
   if (stage === "done") throw new Error("finish a task with `relay task done --summary -`: the user checks it on the board before it's done");
   const blocked = parseBlocker(args);
   const status = flagValue(args, "--status");
+  const rawTitle = flagValue(args, "--title");
+  const title = rawTitle?.replace(/\s+/g, " ").trim();
+  if (rawTitle !== undefined && !title) throw new Error("--title cannot be empty");
   const prRef = flagValue(args, "--pr");
+  const hasReport = stage !== undefined || status !== undefined || blocked !== null || (title === undefined && prRef === undefined);
   const db = openBoardStore();
   try {
     const task = await resolveTask(db, leadingRef(args));
@@ -256,8 +262,14 @@ async function update(args: string[]): Promise<void> {
       const pr = parsePrRef(prRef);
       linkPr(db, pr.repo, pr.number, task.id, at);
     }
-    const updated = reportTask(db, task.id, { stage, status, blocked, at });
+    let updated = task;
+    if (title !== undefined) updated = renameTask(db, task.id, title, at);
+    if (hasReport) updated = reportTask(db, task.id, { stage, status, blocked, at });
     await joinIfFree(db, task.id, at);
+    if (!hasReport) {
+      console.log(`${taskRef(task.id)}: ${updated.title}${prRef ? ` (linked ${prRef})` : ""}`);
+      return;
+    }
     const block = updated.blockedOn ? `, ${BLOCK_TEXT[updated.blockedOn]}` : "";
     console.log(`${taskRef(task.id)} is in ${STAGE_LABELS[updated.stage]}${block}${updated.status ? `: ${updated.status}` : ""}`);
   } finally {

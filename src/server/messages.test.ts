@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BranchTracker, paneImageUrl, readMessagePage } from "./messages.ts";
+import { BranchTracker, paneImageUrl, readConversationText, readMessagePage } from "./messages.ts";
 
 type Entry = Record<string, unknown>;
 
@@ -84,5 +84,38 @@ describe("BranchTracker", () => {
     const tracker = await BranchTracker.atEndOf(sessionFile(abandonedPrompt));
     expect(tracker.advance(usage("m1", "a2"))).toBe(true);
     expect(tracker.advance(message("u3", "c1", "user", "next"))).toBe(true);
+  });
+});
+
+describe("readConversationText", () => {
+  test("reads only user and assistant text turns on the active branch, oldest first", async () => {
+    const toolResult: Entry = {
+      type: "message",
+      id: "t1",
+      parentId: "a1",
+      timestamp: "2026-10-28T00:00:00.000Z",
+      message: { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "huge tool output" }] },
+    };
+    const toolCallOnly: Entry = {
+      type: "message",
+      id: "a2",
+      parentId: "t1",
+      timestamp: "2026-10-28T00:00:00.000Z",
+      message: { role: "assistant", content: [{ type: "toolCall", id: "c2", name: "read", arguments: { path: "a.ts" } }] },
+    };
+    const entries = [
+      { type: "session", id: "s" },
+      message("u1", null, "user", "unblock Sam"),
+      message("a1", "u1", "assistant", "Found the local auth allowlist bug"),
+      message("u_abandoned", "a1", "user", "wrong branch"),
+      toolResult,
+      toolCallOnly,
+      message("a3", "a2", "assistant", "Opened PR #42"),
+    ];
+    expect(await readConversationText(sessionFile(entries))).toEqual([
+      { role: "user", text: "unblock Sam" },
+      { role: "assistant", text: "Found the local auth allowlist bug" },
+      { role: "assistant", text: "Opened PR #42" },
+    ]);
   });
 });

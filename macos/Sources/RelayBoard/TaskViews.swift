@@ -679,6 +679,7 @@ struct TaskMenuItems: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(card.ref, forType: .string)
         }
+        Button("Rename…", systemImage: "pencil") { model.renamingTask = card }
         if card.hasUnshippedLinks && card.stage != "done" {
             let focused = linkFocus?.id == card.id
             Button(focused ? "Hide Links" : "Show Links", systemImage: "point.3.connected.trianglepath.dotted") {
@@ -1168,5 +1169,61 @@ private struct StartButtonStyle: ButtonStyle {
             .shadow(color: .accentColor.opacity(isEnabled ? 0.35 : 0), radius: 6, y: 2)
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(.capsule)
+    }
+}
+
+/// Lets you pin a task's title yourself; once renamed here, relay stops auto-updating its title.
+struct RenameTaskSheet: View {
+    let card: TaskCard
+
+    @Environment(BoardModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var saving = false
+    @FocusState private var focused: Bool
+
+    init(card: TaskCard) {
+        self.card = card
+        _title = State(initialValue: card.title)
+    }
+
+    private var trimmed: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename \(card.ref)").font(.zoomedHeadline)
+            TextField("Task title", text: $title)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(save)
+            Text("Once you set a title here, relay won't auto-rename this task.")
+                .font(.zoomed(.caption))
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .buttonStyle(StartButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving || trimmed.isEmpty)
+            }
+        }
+        .font(.zoomed(.body))
+        .padding(18)
+        .frame(width: 440 * Zoom.shared.scale)
+        .onAppear { focused = true }
+    }
+
+    private func save() {
+        guard !saving, !trimmed.isEmpty else { return }
+        saving = true
+        Task {
+            let ok = await model.renameTask(card.id, to: trimmed)
+            saving = false
+            if ok { dismiss() }
+        }
     }
 }
