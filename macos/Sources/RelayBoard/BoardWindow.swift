@@ -43,6 +43,7 @@ struct BoardWindow: View {
         }
         .sheet(isPresented: $model.composing) { NewTaskSheet() }
         .sheet(item: $model.editingDependencies) { DependencySheet(card: $0) }
+        .sheet(item: $model.renamingTask) { RenameTaskSheet(card: $0) }
         .overlay { ShipCelebration() }
         .alert(model.confirming?.confirm.title ?? "", isPresented: confirmingBinding, presenting: model.confirming) { pending in
             if pending.confirm.destructive {

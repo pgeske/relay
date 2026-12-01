@@ -56,6 +56,8 @@ export interface Task {
   pausedAt: string | null;
   /** When relay's watcher last reported for its agent, which forgot to; null once the agent reports itself. */
   autoReportedAt: string | null;
+  /** You set the title yourself on the board, so relay won't auto-rename it. */
+  titleLocked: boolean;
 }
 
 /**
@@ -83,7 +85,8 @@ export type TaskEventKind =
   | "paused"
   | "resumed"
   | "done"
-  | "reopened";
+  | "reopened"
+  | "retitled";
 
 export interface TaskEvent {
   taskId: number;
@@ -135,6 +138,7 @@ interface TaskRow {
   done_at: string | null;
   paused_at: string | null;
   auto_reported_at: string | null;
+  title_locked: number;
 }
 
 const STAGE_CHECK = `CHECK (stage IN (${TASK_STAGES.map((stage) => `'${stage}'`).join(", ")}))`;
@@ -165,7 +169,8 @@ export function createTaskTables(db: Database): void {
     paused_at TEXT,
     model TEXT,
     thinking_level TEXT,
-    auto_reported_at TEXT
+    auto_reported_at TEXT,
+    title_locked INTEGER NOT NULL DEFAULT 0
   )`);
   // Tasks went straight to done before you checked them.
   const taskColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks')").all();
@@ -182,6 +187,8 @@ export function createTaskTables(db: Database): void {
   }
   // Only agents reported on tasks before relay's watcher filled in for them.
   if (!taskColumns.some((column) => column.name === "auto_reported_at")) db.run("ALTER TABLE tasks ADD COLUMN auto_reported_at TEXT");
+  // Manual board renames pin a task's title so automatic refinement leaves it alone.
+  if (!taskColumns.some((column) => column.name === "title_locked")) db.run("ALTER TABLE tasks ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0");
   // Relay 0.2.40 filed tasks into projects on its own; it now groups them into workstreams of its own instead.
   if (taskColumns.some((column) => column.name === "filed_at")) db.run("ALTER TABLE tasks DROP COLUMN filed_at");
   if (taskColumns.some((column) => column.name === "project_id")) db.run("ALTER TABLE tasks DROP COLUMN project_id");
@@ -254,6 +261,12 @@ export function createTaskTables(db: Database): void {
     brief TEXT NOT NULL,
     at TEXT NOT NULL
   )`);
+  // When relay last checked whether an open task's title still clearly names what it's about.
+  db.run(`CREATE TABLE IF NOT EXISTS task_title_reviews (
+    task_id INTEGER PRIMARY KEY,
+    basis TEXT NOT NULL,
+    at TEXT NOT NULL
+  )`);
 }
 
 function toTask(row: TaskRow): Task {
@@ -281,6 +294,7 @@ function toTask(row: TaskRow): Task {
     doneAt: row.done_at,
     pausedAt: row.paused_at,
     autoReportedAt: row.auto_reported_at,
+    titleLocked: row.title_locked === 1,
   };
 }
 
@@ -481,16 +495,48 @@ export function markStarted(db: Database, id: number, at: string): void {
 }
 
 /**
- * Gives a task the title relay wrote for it, unless its title changed since relay began: the stand-in
- * title is only replaced, never a newer one. Says whether it was.
+ * Gives a task a title relay wrote for it, unless its title changed or was pinned since relay began.
+ * Leaves `updated_at` alone so background retitling never shuffles card order or trips "Since you
+ * last looked". Says whether it was applied.
  */
-export function retitleTask(db: Database, id: number, from: string, to: string): boolean {
-  return db.query("UPDATE tasks SET title = ? WHERE id = ? AND title = ?").run(to, id, from).changes > 0;
+export function retitleTask(
+  db: Database,
+  id: number,
+  from: string,
+  to: string,
+  options?: { recordEvent?: boolean; auto?: boolean; at?: string },
+): boolean {
+  return db.transaction(() => {
+    const task = getTask(db, id);
+    if (!task || task.title !== from || task.titleLocked) return false;
+    const changed = db.query("UPDATE tasks SET title = ? WHERE id = ? AND title = ? AND title_locked = 0").run(to, id, from).changes > 0;
+    if (changed && options?.recordEvent) {
+      addEvent(db, id, options.at ?? new Date().toISOString(), "retitled", task.stage, to, options.auto === true);
+    }
+    return changed;
+  })();
+}
+
+/**
+ * Renames a task explicitly (from the board or CLI). `lock` pins the title so relay's automatic
+ * title refinement leaves it alone afterward.
+ */
+export function renameTask(db: Database, id: number, title: string, at: string, options?: { lock?: boolean }): Task {
+  return db.transaction(() => {
+    const task = getTask(db, id);
+    if (!task) throw new Error(`no task T-${id}`);
+    const lock = options?.lock === true;
+    db.query("UPDATE tasks SET title = ?, title_locked = CASE WHEN ? THEN 1 ELSE title_locked END WHERE id = ?").run(title, lock ? 1 : 0, id);
+    if (title !== task.title) addEvent(db, id, at, "retitled", task.stage, title, false);
+    return getTask(db, id)!;
+  })();
 }
 
 export function deleteTask(db: Database, id: number): void {
   db.transaction(() => {
-    for (const table of ["task_events", "task_sessions", "task_prs", "task_workstreams"]) db.query(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
+    for (const table of ["task_events", "task_sessions", "task_prs", "task_workstreams", "task_title_reviews"]) {
+      db.query(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
+    }
     db.query("DELETE FROM task_dependencies WHERE task_id = ? OR prerequisite_id = ?").run(id, id);
     db.query("DELETE FROM tasks WHERE id = ?").run(id);
   })();
@@ -565,6 +611,11 @@ export function placeTasks(db: Database, placements: Map<number, string[] | null
   })();
 }
 
+/** Clears a "no workstream" placement so a task that just got a clearer title can be grouped next pass. */
+export function clearEmptyWorkstream(db: Database, taskId: number): void {
+  db.query("DELETE FROM task_workstreams WHERE task_id = ? AND path IS NULL").run(taskId);
+}
+
 /** A workstream's one-line summary of where it stands, and the inputs it was written from. */
 export interface WorkstreamSummary {
   text: string;
@@ -600,6 +651,21 @@ export function saveTextBriefs(db: Database, briefs: Map<string, string>, at: st
     const insert = db.query("INSERT OR REPLACE INTO text_briefs (text, brief, at) VALUES (?, ?, ?)");
     for (const [text, brief] of briefs) insert.run(text, brief, at);
   })();
+}
+
+/** When relay last checked each task's title, and the input fingerprint it checked against. */
+export interface TitleReview {
+  basis: string;
+  at: string;
+}
+
+export function titleReviews(db: Database): Map<number, TitleReview> {
+  const rows = db.query<{ task_id: number; basis: string; at: string }, []>("SELECT task_id, basis, at FROM task_title_reviews").all();
+  return new Map(rows.map((row) => [row.task_id, { basis: row.basis, at: row.at }]));
+}
+
+export function saveTitleReview(db: Database, taskId: number, basis: string, at: string): void {
+  db.query("INSERT OR REPLACE INTO task_title_reviews (task_id, basis, at) VALUES (?, ?, ?)").run(taskId, basis, at);
 }
 
 /** Each task's history, newest first, keyed by task id. */

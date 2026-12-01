@@ -75,11 +75,19 @@ export interface Track {
  */
 async function checkTask(sessionFile: string, moment: Moment, messages: Message[], model: string, stillCurrent: () => Promise<boolean>): Promise<void> {
   const task = sessionTask(sessionFile);
-  if (!task || !followsSession(task)) return;
+  if (!task || task.stage === "done") return;
+  if (!followsSession(task)) {
+    if (moment === "stopped") notifyBoardChanged({ wakeWorkstreams: true });
+    return;
+  }
   if (moment === "working" && Date.now() - Date.parse(task.updatedAt) < QUIET_MS) return;
-  if (moment === "stopped" && agentSaidWhatItWaitsOn(messages, task.id)) return;
+  if (moment === "stopped" && agentSaidWhatItWaitsOn(messages, task.id)) {
+    // The agent reported directly to SQLite; wake connected windows and title/workstream passes.
+    notifyBoardChanged({ wakeWorkstreams: true });
+    return;
+  }
   const change = await correctCard(task, moment, messages, model, stillCurrent);
-  if (change) notifyBoardChanged({ wakeWorkstreams: true });
+  if (change || moment === "stopped") notifyBoardChanged({ wakeWorkstreams: true });
   if (change !== undefined) console.log(`watcher: ${taskRef(task.id)} ${change ? `→ ${change}` : "card already right"} (${moment})`);
 }
 

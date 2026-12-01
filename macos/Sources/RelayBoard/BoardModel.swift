@@ -44,6 +44,7 @@ final class BoardModel {
     /// The New Task sheet is up.
     var composing = false
     var editingDependencies: TaskCard?
+    var renamingTask: TaskCard?
     private(set) var modelChoices: ModelChoices?
     /// Controls on their way to the server, as "<target> <action>".
     private var sending: Set<String> = []
@@ -199,6 +200,18 @@ final class BoardModel {
         do {
             let action = adding ? "add-dependency" : "remove-dependency"
             let result = try await client.perform(action, on: .task(task), prerequisite: prerequisite)
+            toast = Toast(message: result.message, failed: !result.ok)
+            if result.ok && !isLive { refreshNow() }
+            return result.ok
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    func renameTask(_ id: Int, to title: String) async -> Bool {
+        do {
+            let result = try await client.perform("rename", on: .task(id), title: title)
             toast = Toast(message: result.message, failed: !result.ok)
             if result.ok && !isLive { refreshNow() }
             return result.ok

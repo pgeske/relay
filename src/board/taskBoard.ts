@@ -53,7 +53,7 @@ const TURN_ORDER: Turn[] = ["you", "agent", "progress", "others", "blocked", "id
 const DONE_SHOWN_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** What a task card's controls ask relay's server: `POST /api/board/tasks/actions/<action>` with the card's `id`. */
-export const TASK_ACTIONS = ["start", "approve-plan", "open", "refresh", "ship", "send-back", "block", "resume", "unblock", "done", "reopen", "delete", "add-dependency", "remove-dependency"] as const;
+export const TASK_ACTIONS = ["start", "approve-plan", "open", "refresh", "ship", "send-back", "block", "resume", "unblock", "done", "reopen", "delete", "add-dependency", "remove-dependency", "rename"] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 /** What an untracked session's controls ask: the same endpoint, with the session's `sessionFile`. */
 export const SESSION_ACTIONS = ["open-session", "track", "dismiss", "close-session"] as const;
@@ -481,6 +481,7 @@ const EVENT_TEXT: Record<TaskEvent["kind"], (event: TaskEvent) => string> = {
   resumed: () => "You unblocked it",
   done: () => "Shipped",
   reopened: () => "Reopened",
+  retitled: (event) => (event.text ? `Renamed to "${event.text}"` : "Renamed"),
 };
 
 /** How many history lines a card's details show. */

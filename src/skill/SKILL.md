@@ -11,7 +11,7 @@ The Relay Board app has two views: **Tasks**, what the user is getting done, and
 
 A task is one thing the user wants done: a fix, a rollout, an investigation, getting another team to do something. It can take several sessions and PRs, or none.
 
-You report at four moments: when you start, when you have a plan, before you stop, and when it's done. In between, relay keeps the card current on its own: when you stop, or after a few minutes of work without a report, it reads the end of this session and refreshes the task's stage and status line, marked **auto**. You don't need to report each step; commands without a task id act on this session's task.
+You report at four moments: when you start, when you have a plan, before you stop, and when it's done. In between, relay keeps the card current on its own: when you stop, or after a few minutes of work without a report, it reads the session and refreshes the task's stage, status line (marked **auto**), and vague titles as the real subject becomes clear. You don't need to report each step; commands without a task id act on this session's task.
 
 **1. Register the task when you start one** in a relay session, unless this session is already on a task (the user started it from the board, or you registered it earlier). Skip it for quick questions and one-off answers.
 
@@ -59,6 +59,7 @@ EOF
 
 - `relay task update --pr <url>` adds a PR this session didn't open; PRs it opens join the task on their own.
 - `relay task update --stage <stage> --status "<line>"` is there when the auto status is wrong or you want to say something specific. Stages, in order: `research`, `plan`, `doing` (making the change and seeing it through: PRs, merging, deploying, verifying). Only the user moves a task to `done`.
+- `relay task update --title "<clear title>"` renames the task when you uncover what a vague request is really about (without clearing its blocker).
 - The user can **block** a task on the board to set it aside: it moves to the Blocked column and stays there until they unblock it or you finish it. That's separate from `--blocked-on`, which is what you say it waits on.
 - `relay task depend T-12` records that this session's task depends on T-12; `relay task undepend T-12` removes the link. To name both tasks, use `relay task depend T-15 T-12` (T-15 depends on T-12). Links show on the board and in `relay task show`; they don't change the task's stage or whose turn it is.
 

@@ -24,6 +24,7 @@ import {
   linkSession,
   markStarted,
   pauseTask,
+  renameTask,
   reportTask,
   resumeTask,
   sendBack,
@@ -190,6 +191,8 @@ export interface TaskActionTarget {
   session?: string;
   /** For approve-plan: the plan's revision, as the card you approved from showed it. */
   plan?: string;
+  /** For rename: the task's new title. */
+  title?: string;
 }
 
 /**
@@ -232,6 +235,12 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
             return { status: 400, message: error instanceof Error ? error.message : String(error) };
           }
           return { status: 200, message: `${taskRef(id)} ${adding ? "depends on" : "no longer depends on"} ${taskRef(other)}` };
+        }
+        case "rename": {
+          const next = target.title?.replace(/\s+/g, " ").trim();
+          if (!next) return { status: 400, message: "missing title" };
+          renameTask(db, id, next, at, { lock: true });
+          return { status: 200, message: `Renamed ${taskRef(id)} to "${next}"` };
         }
         case "ship":
           if (!task.finishedAt) return { status: 409, message: `${taskRef(id)} isn't ready to ship` };
