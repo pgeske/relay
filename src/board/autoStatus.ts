@@ -137,7 +137,9 @@ export function statusPrompt(task: Task, moment: Moment, transcript: string, now
   - "finished": the agent says the whole task is done and checked.
   - "others": stopped waiting on someone or something besides the user: a reviewer's approval, another team's answer or change, CI running, a deploy/rollout baking, a background pipeline, an access grant, or a stuck/failed system nobody here can fix.
   - "me": stopped until the user acts, and they can: answer a question, make a decision, approve, send a message the agent drafted, log in, look at something before the agent goes on. Only when the agent truly can't go on without the user.
-- reason: what exactly, in one short line ("Which datacenter goes first?", "CI running on PR #12", "Waiting on storage team's approval"). Leave it empty for "finished".`
+- reason: what exactly, in one short line. Leave it empty for "finished".
+  - For "me": tell the user what to do next as a direct, active imperative starting with a verb ("Review the design doc", "Send the Slack draft", "Pick a rollout order") or a direct question ("Which datacenter goes first?"). Avoid passive phrasing like "Design doc awaiting your review" or "PR has feedback to address".
+  - For "others": say what it waits on ("CI running on PR #12", "Waiting on storage team's approval").`
       : "";
   return `An AI agent works on a task for the user in a terminal session. It is supposed to keep the user's task board current, but it often forgets or reports late. Read the end of its session and say what the board should show now.
 

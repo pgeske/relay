@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Message } from "../server/messages.ts";
-import { agentSaidWhatItWaitsOn, applyStatusDecision, parseStatusDecision, parseStepOutcome } from "./autoStatus.ts";
+import { agentSaidWhatItWaitsOn, applyStatusDecision, parseStatusDecision, parseStepOutcome, statusPrompt } from "./autoStatus.ts";
 import { openBoardStore } from "./store.ts";
 import { createTask, getTask, reportTask, taskEvents, type NewTask } from "./taskStore.ts";
 import { dueMoment, observe } from "./watcher.ts";
@@ -129,4 +129,12 @@ test("a PR step's outcome needs the shape its step records", () => {
   expect(parseStepOutcome('{"done": true, "findings": "two"}', "review")).toBeNull();
   expect(parseStepOutcome('{"done": true, "fixed": false}', "fix-ci")).toEqual({ done: true, step: "fix-ci", fixed: false });
   expect(parseStepOutcome('{"done": false}', "fix-ci")).toEqual({ done: false });
+});
+
+test("statusPrompt asks for an active imperative when waiting on the user", () => {
+  const db = openBoardStore(":memory:");
+  const t = createTask(db, base);
+  const prompt = statusPrompt(t, "stopped", "assistant: Drafts are ready for review.", new Date("2026-11-04T10:30:00Z"));
+  expect(prompt).toContain("active imperative");
+  expect(prompt).toContain("Avoid passive phrasing");
 });

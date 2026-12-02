@@ -1,7 +1,7 @@
 import type { SessionStatus } from "../server/sessions.ts";
 import type { PullRequest } from "./github.ts";
 import type { Board, CiState, Lane } from "./lanes.ts";
-import { followsSession, taskRef, type RelatedTask, type Task, type TaskEvent, type TaskPr, type TaskRelations, type TaskSession, type TaskStage, type WorkstreamSummary } from "./taskStore.ts";
+import { actionBriefKey, followsSession, taskRef, type RelatedTask, type Task, type TaskEvent, type TaskPr, type TaskRelations, type TaskSession, type TaskStage, type WorkstreamSummary } from "./taskStore.ts";
 import { timeAgo, type Confirm, type Tone } from "./view.ts";
 
 /**
@@ -119,7 +119,7 @@ export interface TurnView {
   id: Turn;
   /** "Needs you", "Agent working". */
   label: string;
-  /** What exactly it waits on, when the label doesn't say it all, like "Plan ready for your approval". */
+  /** What exactly it waits on, when the label doesn't say it all, like "Approve the plan". */
   reason: string | null;
   /** How long it's been so, like "12m"; null when that says nothing. */
   since: string | null;
@@ -334,8 +334,9 @@ export interface TaskPrPlace {
  */
 function approvedButBlocked(pr: TaskPrPlace): { turn: Turn; reason: string } {
   const ref = short(pr.ref);
-  if (pr.ci === "failed") return { turn: "you", reason: `${ref}: CI failed` };
-  if (pr.mergeBlocker === "Merge conflicts" || pr.mergeBlocker === "Behind its base branch") return { turn: "you", reason: `${ref}: ${pr.mergeBlocker.toLowerCase()}` };
+  if (pr.ci === "failed") return { turn: "you", reason: `Fix CI on ${ref}` };
+  if (pr.mergeBlocker === "Merge conflicts") return { turn: "you", reason: `Resolve conflicts on ${ref}` };
+  if (pr.mergeBlocker === "Behind its base branch") return { turn: "you", reason: `Update ${ref} from base branch` };
   if (pr.mergeBlocker) return { turn: "others", reason: `${ref}: ${pr.mergeBlocker.charAt(0).toLowerCase()}${pr.mergeBlocker.slice(1)}` };
   return { turn: "others", reason: `${ref}: CI running` };
 }
@@ -382,32 +383,32 @@ export function placeTask(task: Task, sessions: TaskSessionLink[], prs: TaskPrPl
   const onTask = sessions.filter((session) => session.onTask);
   // A question waiting on you comes first: until you answer it, nothing on the task moves.
   const asking = onTask.find((session) => session.live?.status === "asking");
-  if (asking) return place("you", "Agent is asking you something", asking.activeAt ?? task.updatedAt);
+  if (asking) return place("you", "Answer the agent's question", asking.activeAt ?? task.updatedAt);
   const working = onTask.find((session) => session.live?.status === "working");
   if (working) return place("agent", null, working.activeAt ?? task.updatedAt);
   if (task.finishedAt) return { ...place("you", "Look it over, then ship it", task.finishedAt, task.finishedAt), delivered: true, quick: true };
 
-  if (task.approvePlan && task.plan && !task.planApprovedAt) return { ...place("you", "Plan ready for your approval", task.planAt ?? task.updatedAt, task.planAt), quick: true };
+  if (task.approvePlan && task.plan && !task.planApprovedAt) return { ...place("you", "Approve the plan", task.planAt ?? task.updatedAt, task.planAt), quick: true };
   if (task.blockedOn === "me") return place("you", task.blockedReason, task.blockedAt ?? task.updatedAt, task.blockedAt);
   const open = prs.filter((pr) => pr.lane !== null && pr.lane !== "merged");
   const ready = open.find((pr) => pr.lane === "ready");
-  if (ready) return { ...place("you", `${short(ready.ref)} is ready to merge`, task.updatedAt), quick: true };
+  if (ready) return { ...place("you", `Merge ${short(ready.ref)}`, task.updatedAt), quick: true };
   const approved = open.filter((pr) => pr.lane === "approved-blocked").map(approvedButBlocked);
   const fixNeeded = approved.find((blocker) => blocker.turn === "you");
   if (fixNeeded) return place("you", fixNeeded.reason, task.updatedAt);
   const feedbackPr = open.find((pr) => pr.lane === "changes-requested");
-  if (feedbackPr) return place("you", `${short(feedbackPr.ref)} has feedback to address`, task.updatedAt);
+  if (feedbackPr) return place("you", `Address feedback on ${short(feedbackPr.ref)}`, task.updatedAt);
   if (task.blockedOn === "others" || task.blockedOn === "progress") return place("others", task.blockedReason, task.blockedAt ?? task.updatedAt, task.blockedAt);
   // A PR waiting for a click from you comes before one waiting on CI or reviewers.
   const needsReview = open.find((pr) => pr.lane === "agent-review");
-  if (needsReview) return place("you", `${short(needsReview.ref)} needs an agent review`, task.updatedAt);
+  if (needsReview) return place("you", `Run agent review on ${short(needsReview.ref)}`, task.updatedAt);
   const waiting = approved[0];
   if (waiting) return place(waiting.turn, waiting.reason, task.updatedAt);
   const inReview = open.find((pr) => pr.lane === "human-review");
   if (inReview) return place("others", `${short(inReview.ref)} is waiting on reviewers`, task.updatedAt);
 
   const idle = onTask.filter((session) => session.live?.status === "idle").toSorted((a, b) => (b.activeAt ?? "").localeCompare(a.activeAt ?? ""))[0];
-  if (idle) return place("you", "The agent stopped", idle.activeAt ?? task.updatedAt, idle.activeAt);
+  if (idle) return place("you", "Check why the agent stopped", idle.activeAt ?? task.updatedAt, idle.activeAt);
 
   // A session that only made the task and moved on (say, an agent handing it off) hasn't started it.
   if (onTask.length === 0 && task.stage === "idea") return place("idea", null, task.createdAt);
@@ -605,7 +606,10 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
 /** A card's one-line row: what it waits on, else its latest status, in relay's short words for long ones. */
 function briefOf(task: Task, placement: Placement, briefs: Map<string, string>): string {
   const shorten = (text: string | null) => (text ? (briefs.get(text) ?? text) : null);
+  const shortenAction = (text: string | null) => (text ? (briefs.get(actionBriefKey(text)) ?? briefs.get(text) ?? text) : null);
   switch (placement.turn) {
+    case "you":
+      return shortenAction(placement.reason) ?? shorten(task.status) ?? TURN_LABELS[placement.turn];
     case "agent":
       return shorten(task.status) ?? "Working";
     case "done":

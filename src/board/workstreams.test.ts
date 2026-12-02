@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { openBoardStore } from "./store.ts";
-import { createTask, placeTasks, reportTask, taskWorkstreams, textBriefs, workstreamSummaries, type NewTask } from "./taskStore.ts";
+import { actionBriefKey, createTask, placeTasks, reportTask, taskWorkstreams, textBriefs, workstreamSummaries, type NewTask } from "./taskStore.ts";
 import { briefTexts, groupTasks, summarizeWorkstreams, type Ask } from "./workstreams.ts";
 
 const at = "2026-11-04T10:00:00Z";
@@ -66,6 +66,21 @@ test("only long status lines and reasons get a brief, once", async () => {
   expect(model.prompts[0]).toContain(`1. ${long}`);
   expect(model.prompts[0]).not.toContain("Tests green");
   expect(textBriefs(db).get(long)).toBe("Waiting on Sam's approval");
+
+  await briefTexts(db, model, now);
+  expect(model.prompts).toHaveLength(1);
+});
+
+test("needs-you reasons get an active action brief even when short, cached under their action key", async () => {
+  const db = openBoardStore(":memory:");
+  const passive = "Draft outlines awaiting your review";
+  const id = createTask(db, base).id;
+  reportTask(db, id, { status: "Short", blocked: { on: "me", reason: passive }, at });
+
+  const model = fakeModel(`{"1": "Review the draft outlines."}`);
+  await briefTexts(db, model, now);
+  expect(model.prompts[0]).toContain(`1. [action] ${passive}`);
+  expect(textBriefs(db).get(actionBriefKey(passive))).toBe("Review the draft outlines");
 
   await briefTexts(db, model, now);
   expect(model.prompts).toHaveLength(1);

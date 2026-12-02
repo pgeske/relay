@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { placeTask, taskBoardView, type TaskInputs, type TaskSessionInfo, type TaskSessionLink } from "./taskBoard.ts";
-import type { Task } from "./taskStore.ts";
+import { actionBriefKey, type Task } from "./taskStore.ts";
 
 const now = new Date("2026-11-04T12:00:00Z");
 const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
@@ -59,14 +59,14 @@ describe("whose move a task waits on", () => {
   });
 
   test("an agent asking a question in the terminal needs you, not Agent working", () => {
-    expect(placeTask(task(), [session("asking")], [], now)).toMatchObject({ turn: "you", reason: "Agent is asking you something" });
+    expect(placeTask(task(), [session("asking")], [], now)).toMatchObject({ turn: "you", reason: "Answer the agent's question" });
     // Even a delivered task or a task with a working sibling still needs your answer first.
-    expect(placeTask(task({ blockedOn: "others" }), [session("asking")], [], now)).toMatchObject({ turn: "you", reason: "Agent is asking you something" });
+    expect(placeTask(task({ blockedOn: "others" }), [session("asking")], [], now)).toMatchObject({ turn: "you", reason: "Answer the agent's question" });
   });
 
   test("a plan waiting for approval needs you, and says for how long", () => {
     const placed = placeTask(task({ stage: "plan", plan: "1. Turn it on", planAt: minutesAgo(12) }), [session("idle")], [], now);
-    expect(placed).toMatchObject({ turn: "you", reason: "Plan ready for your approval", since: "12m" });
+    expect(placed).toMatchObject({ turn: "you", reason: "Approve the plan", since: "12m" });
   });
 
   test("a plan on a task that skips approval doesn't wait for you", () => {
@@ -76,7 +76,7 @@ describe("whose move a task waits on", () => {
 
   test("a PR ready to merge needs you even while the agent says it waits on others", () => {
     const placed = placeTask(task({ blockedOn: "others", blockedAt: minutesAgo(10) }), [session("idle")], [{ ref: "acme/api#1", lane: "ready" }], now);
-    expect(placed).toMatchObject({ turn: "you", reason: "api#1 is ready to merge" });
+    expect(placed).toMatchObject({ turn: "you", reason: "Merge api#1" });
   });
 
   test("a PR in human review is waiting on others, not on you", () => {
@@ -88,15 +88,23 @@ describe("whose move a task waits on", () => {
       { ref: "acme/api#1", lane: "human-review" as const },
       { ref: "acme/api#2", lane: "agent-review" as const },
     ];
-    expect(placeTask(task(), [session("idle")], prs, now)).toMatchObject({ turn: "you", reason: "api#2 needs an agent review" });
+    expect(placeTask(task(), [session("idle")], prs, now)).toMatchObject({ turn: "you", reason: "Run agent review on api#2" });
   });
 
   test("an approved PR that can't merge yet needs you only when someone has to fix something", () => {
     const approved = (ci: "failed" | "running" | "passed", mergeBlocker: string | null = null) => [{ ref: "acme/api#1", lane: "approved-blocked" as const, ci, mergeBlocker }];
     expect(placeTask(task(), [session("idle")], approved("running"), now)).toMatchObject({ turn: "others", reason: "api#1: CI running" });
-    expect(placeTask(task(), [session("idle")], approved("failed"), now)).toMatchObject({ turn: "you", reason: "api#1: CI failed" });
-    expect(placeTask(task(), [session("idle")], approved("passed", "Merge conflicts"), now)).toMatchObject({ turn: "you", reason: "api#1: merge conflicts" });
+    expect(placeTask(task(), [session("idle")], approved("failed"), now)).toMatchObject({ turn: "you", reason: "Fix CI on api#1" });
+    expect(placeTask(task(), [session("idle")], approved("passed", "Merge conflicts"), now)).toMatchObject({ turn: "you", reason: "Resolve conflicts on api#1" });
+    expect(placeTask(task(), [session("idle")], approved("passed", "Behind its base branch"), now)).toMatchObject({ turn: "you", reason: "Update api#1 from base branch" });
     expect(placeTask(task(), [session("idle")], approved("passed", "Blocked by branch rules"), now)).toMatchObject({ turn: "others", reason: "api#1: blocked by branch rules" });
+  });
+
+  test("a PR with changes requested tells you to address its feedback", () => {
+    expect(placeTask(task(), [session("idle")], [{ ref: "acme/api#1", lane: "changes-requested" }], now)).toMatchObject({
+      turn: "you",
+      reason: "Address feedback on api#1",
+    });
   });
 
   test("an idle session waiting on external progress (legacy progress block) shows as Waiting on others, not purple", () => {
@@ -142,7 +150,7 @@ describe("whose move a task waits on", () => {
 
   test("an agent that stopped without saying anything is your turn", () => {
     const placed = placeTask(task(), [session("idle", 7)], [{ ref: "acme/api#1", lane: "merged" }], now);
-    expect(placed).toMatchObject({ turn: "you", reason: "The agent stopped", since: "7m" });
+    expect(placed).toMatchObject({ turn: "you", reason: "Check why the agent stopped", since: "7m" });
   });
 
   test("a task with only closed sessions is idle; one never started is an idea", () => {
@@ -307,5 +315,18 @@ describe("the overview", () => {
     expect(brief.get(1)).toBe("Waiting on Sam's approval");
     expect(brief.get(2)).toBe("Pick a plan tier");
     expect(brief.get(3)).toBe("Not started");
+  });
+
+  test("prefers an action brief over a plain brief for tasks that need you", () => {
+    const passive = "Design doc awaiting your review";
+    const t = task({ id: 1, blockedOn: "me", blockedReason: passive });
+    const view = boardWith([t], {
+      briefs: new Map([
+        [passive, "Design doc awaiting review"],
+        [actionBriefKey(passive), "Review the design doc"],
+      ]),
+    });
+    const card = view.columns.flatMap((column) => column.cards)[0];
+    expect(card.brief).toBe("Review the design doc");
   });
 });

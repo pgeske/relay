@@ -37,12 +37,13 @@ A plan recorded again (revised) needs approving again. On a task that skips appr
 **3. Before ending your turn**, say what the task waits on. It decides whether the task lands in front of the user, and relay can only guess it from your last words:
 
 ```sh
+relay task update --blocked-on me --reason "Review the design doc"
 relay task update --blocked-on me --reason "Which datacenter should go first?"
 relay task update --blocked-on others --reason "Waiting on the storage team to approve the config change"
 relay task update --blocked-on others --reason "Cluster upgrade in staging underway; checking back when it finishes"
 ```
 
-- `--blocked-on me` means **nothing moves until the user acts**, and they can: answer a question, make a decision, send a message you drafted, log in. It puts the task in Blocked as **Needs you**, so use it only when you truly can't go on without them.
+- `--blocked-on me` means **nothing moves until the user acts**, and they can: answer a question, make a decision, send a message you drafted, log in. It puts the task in Blocked as **Needs you**, so use it only when you truly can't go on without them. Phrase `--reason` as an active next step telling them what to do ("Send the Slack draft", "Review the design doc") or a direct question, rather than passive phrasing like "Draft awaiting review".
 - `--blocked-on others` means nothing is running in this session while the task waits on someone or something else: a reviewer's approval, another team's answer or change, CI running, a rollout or bake, a background pipeline, an access grant. It puts the task in Blocked as **Waiting on others**.
 - When that update is your last step before you stop, relay takes your word for it. Any update with neither clears the block, so repeat it while it holds.
 - Stopping because the work is finished? Run `relay task done` instead (below). Stopping after `relay task plan` needs nothing more.

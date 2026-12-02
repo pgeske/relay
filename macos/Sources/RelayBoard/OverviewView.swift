@@ -111,7 +111,7 @@ private struct UpNextSection: View {
                 UpNextLead(card: card, item: first)
                 if items.count > 1 {
                     RowList {
-                        ForEach(items.dropFirst(), id: \.0.id) { item, card in OverviewRow(card: card, detail: item.why) }
+                        ForEach(items.dropFirst(), id: \.0.id) { item, card in OverviewRow(card: card, meta: item.why) }
                     }
                 }
             } else {
@@ -136,8 +136,8 @@ private struct UpNextSection: View {
     }
 }
 
-/// The best next move: what to do, why it's first, and the buttons that do it; for a delivery, what
-/// the agent did, to look over first.
+/// The best next move: which task it is, what to do next, why it's first, and the buttons that do
+/// it; for a delivery, what the agent did, to look over first.
 private struct UpNextLead: View {
     let card: TaskCard
     let item: UpNext
@@ -146,24 +146,31 @@ private struct UpNextLead: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(card.ref).monospacedDigit()
-                if let workstream = item.workstream { Text("·"); Text(workstream) }
-                if !item.why.isEmpty { Text("·"); Text(item.why) }
-                Spacer(minLength: 4)
-                CardMenu { TaskMenuItems(card: card) }
-            }
-            .font(.zoomed(.caption))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            Text(card.brief ?? card.turn.reason ?? card.turn.label)
-                .font(.zoomed(.title3).weight(.semibold))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(card.title)
-                .font(.zoomed(.subheadline))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(card.ref).monospacedDigit()
+                    if let workstream = item.workstream { Text("·"); Text(workstream) }
+                    if !item.why.isEmpty { Text("·"); Text(item.why) }
+                    Spacer(minLength: 4)
+                    CardMenu { TaskMenuItems(card: card) }
+                }
+                .font(.zoomed(.caption))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+                Text(card.title)
+                    .font(.zoomed(.title3).weight(.semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "arrow.right")
+                    .font(.zoomed(.subheadline).weight(.semibold))
+                Text(card.brief ?? card.turn.reason ?? card.turn.label)
+                    .font(.zoomed(.body).weight(.medium))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(Color.boardOrange)
             if let finish = card.finish, finish.awaiting {
                 DeliveryNote(card: card, finish: finish)
             }
@@ -297,9 +304,10 @@ private struct TurnDots: View {
 /// forward when it has one. Clicking it shows its details.
 private struct OverviewRow: View {
     let card: TaskCard
-    /// Said before where it stands, like why it's up next.
-    let detail: String?
-
+    /// Said before where it stands, like what changed since you last looked.
+    var detail: String? = nil
+    /// Secondary context shown after where it stands, like why it's up next.
+    var meta: String? = nil
     @Environment(BoardModel.self) private var model
     @Environment(\.changedTaskIds) private var changedTaskIds
     @State private var hovering = false
@@ -323,11 +331,10 @@ private struct OverviewRow: View {
                 .truncationMode(.tail)
                 .layoutPriority(1)
             Spacer(minLength: 8)
-            Text([detail, card.brief ?? card.turn.reason].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · "))
+            statusText
                 .font(.zoomed(.caption))
-                .foregroundStyle(card.turn.needsYou ? AnyShapeStyle(Color.boardOrange) : AnyShapeStyle(.secondary))
                 .truncationMode(.tail)
-                .frame(maxWidth: 340 * Zoom.shared.scale, alignment: .trailing)
+                .frame(maxWidth: 380 * Zoom.shared.scale, alignment: .trailing)
             if let running = card.running {
                 Text(running).font(.zoomed(.caption)).foregroundStyle(Color.boardPurple).fixedSize()
             } else if let step = card.steps.first {
@@ -351,5 +358,13 @@ private struct OverviewRow: View {
         .contextMenu { TaskMenuItems(card: card) }
         .onHover { hovering = $0 }
         .help("Show \(card.ref)'s details and history")
+    }
+
+    private var statusText: Text {
+        let primary = [detail, card.brief ?? card.turn.reason].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+        let primaryPart = Text(primary).foregroundStyle(card.turn.needsYou ? AnyShapeStyle(Color.boardOrange) : AnyShapeStyle(.secondary))
+        guard let meta, !meta.isEmpty else { return primaryPart }
+        let metaPart = Text(primary.isEmpty ? meta : " · \(meta)").foregroundStyle(.secondary)
+        return primary.isEmpty ? metaPart : Text("\(primaryPart)\(metaPart)")
     }
 }
