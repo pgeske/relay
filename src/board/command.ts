@@ -5,6 +5,7 @@ import { resolveSessionFile } from "../server/sessionFile.ts";
 import { parsePaneTitle } from "../server/sessions.ts";
 import { listOmpPanes, listPanes, type Pane } from "../tmux.ts";
 import { loadBoardConfig, type BoardConfig, type BoardSource } from "./config.ts";
+import { fetchFrozenBranches } from "./freezes.ts";
 import { fetchBoardData, fetchPullRequest, type BoardData } from "./github.ts";
 import { buildBoard, type Board, type CardOwner } from "./lanes.ts";
 import { claimPr, prOwners, readSessionHeader, scanSessions, type PrOwner } from "./owners.ts";
@@ -85,7 +86,7 @@ export function describeOwner(owner: PrOwner, live: Map<string, Pane>): CardOwne
  * each PR, whether it is open, the agent reviews, CI fixes, and approval asks recorded so far,
  * and the requests the board sent. The local part is fast (an incremental session scan and a few SQLite reads).
  */
-export async function assembleBoard(data: BoardData, config: BoardConfig, live?: Map<string, Pane>): Promise<Board> {
+export async function assembleBoard(data: BoardData, config: BoardConfig, live?: Map<string, Pane>, frozenBranches?: ReadonlyMap<string, string>): Promise<Board> {
   live ??= await liveSessions();
   const db = openBoardStore();
   try {
@@ -106,6 +107,7 @@ export async function assembleBoard(data: BoardData, config: BoardConfig, live?:
       approvals: approvalAsks(db),
       reviewSkips: agentReviewSkips(db),
       owners,
+      frozenBranches,
       now: new Date(),
     });
   } finally {
@@ -114,7 +116,8 @@ export async function assembleBoard(data: BoardData, config: BoardConfig, live?:
 }
 
 export async function loadBoard(config: BoardConfig): Promise<Board> {
-  return assembleBoard(await fetchBoardData(config), config);
+  const [data, frozenBranches] = await Promise.all([fetchBoardData(config), fetchFrozenBranches(config.frozenBranchesCommand)]);
+  return assembleBoard(data, config, undefined, frozenBranches);
 }
 
 /** Accepts "https://github.com/owner/repo/pull/12" (any suffix) or "owner/repo#12". */

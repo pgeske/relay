@@ -6,6 +6,7 @@ import { onBoardChanged, wakeWorkstreams, type BoardChange } from "./boardEvents
 import { assembleBoard, liveSessions } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
 import { judgeComments } from "./feedback.ts";
+import { fetchFrozenBranches, peekFrozenBranches } from "./freezes.ts";
 import { fetchBoardData, type BoardData } from "./github.ts";
 import { REQUEST_MAX_AGE_MS } from "./lanes.ts";
 import { BOARD_DB_PATH, agentRequests, openBoardStore } from "./store.ts";
@@ -326,7 +327,10 @@ export function createBoardHub(deps: BoardHubDeps): BoardHub {
 export const boardHub = createBoardHub({
   fetchGitHub: async () => {
     const config = loadBoardConfig();
-    const data = await fetchBoardData(config, { reviewRequests: false, recheck: recentMergeRequests() });
+    const [data] = await Promise.all([
+      fetchBoardData(config, { reviewRequests: false, recheck: recentMergeRequests() }),
+      fetchFrozenBranches(config.frozenBranchesCommand),
+    ]);
     // Comments that may ask for a change get read in the background; when judged, feedback.ts notifies the hub.
     judgeComments(data.mine.filter((pr) => pr.state === "OPEN" && !pr.isDraft));
     return data;
@@ -334,7 +338,7 @@ export const boardHub = createBoardHub({
   listLive: liveSessions,
   assembleView: async (github, error, live, now) => {
     const config = loadBoardConfig();
-    const board = github ? await assembleBoard(github.data, config, live) : null;
+    const board = github ? await assembleBoard(github.data, config, live, peekFrozenBranches(config.frozenBranchesCommand)) : null;
     const tasks = assembleTasks(board, live, now);
     return boardView(board, { now, updatedAt: github?.at ?? null, error, tasks: tasks.view, taskChips: tasks.chips });
   },

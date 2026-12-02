@@ -19,6 +19,12 @@ export interface BoardConfig {
    * They are ignored while running, so they never make CI look busy, and block when they fail.
    */
   gateChecks: string[];
+  /**
+   * Optional shell command whose stdout lists frozen branches as a JSON object mapping
+   * `"owner/repo:branch"` (or `"owner/repo"`) to a short reason (e.g. `"Code freeze"`).
+   * Approved PRs targeting a frozen branch move to Approved · blocked with that reason.
+   */
+  frozenBranchesCommand?: string;
   /** How many days back the Merged section reaches. */
   mergedDays: number;
   /**
@@ -43,6 +49,7 @@ export function loadBoardConfig(): BoardConfig {
   return {
     sources: raw.sources?.length ? raw.sources : DEFAULTS.sources,
     gateChecks: raw.gateChecks ?? DEFAULTS.gateChecks,
+    frozenBranchesCommand: raw.frozenBranchesCommand,
     mergedDays: raw.mergedDays ?? DEFAULTS.mergedDays,
     reviewTeams: raw.reviewTeams ?? DEFAULTS.reviewTeams,
     autoStatus: { ...DEFAULTS.autoStatus, ...raw.autoStatus },

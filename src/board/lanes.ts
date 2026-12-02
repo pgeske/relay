@@ -1,5 +1,6 @@
 import type { SessionStatus } from "../server/sessions.ts";
 import { openFeedback, type FeedbackItem } from "./feedback.ts";
+import { frozenBranchReason } from "./freezes.ts";
 import type { BoardData, Check, PullRequest } from "./github.ts";
 import {
   AGENT_ACTIONS,
@@ -255,7 +256,7 @@ export const WAITING_ON_PEOPLE = /approv|review/i;
  * missing" → "1 approval missing"). GitHub calling an approved PR BLOCKED means a required check
  * or rule is unmet.
  */
-export function mergeBlocker(pr: PullRequest, gateChecks: string[]): string | null {
+export function mergeBlocker(pr: PullRequest, gateChecks: string[], frozenBranches?: ReadonlyMap<string, string>): string | null {
   const gate = pr.checks.find((check) => gateChecks.includes(check.name) && check.state !== "passed");
   const reason = gate?.title?.replace(/^\d+ pending:\s*/i, "");
   const gateReason = reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : null;
@@ -264,6 +265,8 @@ export function mergeBlocker(pr: PullRequest, gateChecks: string[]): string | nu
   if (pr.mergeState === "DIRTY") return "Merge conflicts";
   if (pr.mergeState === "BEHIND") return "Behind its base branch";
   if (pr.mergeState === "BLOCKED") return gateReason ?? "Blocked by branch rules";
+  const freezeReason = frozenBranches ? frozenBranchReason(pr, frozenBranches) : null;
+  if (freezeReason) return freezeReason;
   return null;
 }
 
@@ -307,6 +310,8 @@ export interface LocalState {
   reviewSkips?: Map<string, string>;
   /** The omp session in charge of each PR that has one. */
   owners?: Record<string, CardOwner>;
+  /** Frozen target branches, keyed by `"owner/repo:branch"` (or `"owner/repo"`) in lowercase. */
+  frozenBranches?: ReadonlyMap<string, string>;
   now?: Date;
 }
 
@@ -325,6 +330,7 @@ export function buildBoard(data: BoardData, gateChecks: string[], local: LocalSt
     requests = new Map(),
     reviewSkips = new Map(),
     owners = {},
+    frozenBranches,
     now = new Date(),
   } = local;
   const lanes: Record<Lane, BoardCard[]> = { draft: [], "agent-review": [], "changes-requested": [], "human-review": [], "approved-blocked": [], ready: [] };
@@ -340,7 +346,7 @@ export function buildBoard(data: BoardData, gateChecks: string[], local: LocalSt
     const card: BoardCard = {
       pr,
       ci: ciState(pr.checks, gateChecks),
-      mergeBlocker: mergeBlocker(pr, gateChecks),
+      mergeBlocker: mergeBlocker(pr, gateChecks, frozenBranches),
       agentReview: agentReviewState(pr, review),
       agentReviewSkippedAt: reviewSkips.get(key) ?? null,
       ciFix: stepResultState(pr, ciFix),
