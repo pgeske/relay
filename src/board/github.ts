@@ -40,6 +40,8 @@ export interface PullRequest {
   /** Reviewers (people, or teams by slug) still asked to review. */
   waitingOn: string[];
   headSha: string;
+  /** Target branch name (e.g. `"main"`), used to match frozen branches. */
+  baseBranch?: string;
   /** When the head commit was made; null when the query left it out. A stand-in for when it was pushed. */
   headCommittedAt: string | null;
   updatedAt: string;
@@ -85,7 +87,7 @@ export interface BoardData {
 }
 
 const BASE_FIELDS = `
-  number title url isDraft state updatedAt mergedAt headRefOid
+  number title url isDraft state updatedAt mergedAt headRefOid baseRefName
   repository { nameWithOwner }
   author { __typename login }`;
 
@@ -194,6 +196,7 @@ interface RawPullRequest extends RawReviewFields, RawDiscussionFields {
   updatedAt: string;
   mergedAt: string | null;
   headRefOid: string;
+  baseRefName?: string;
   repository: { nameWithOwner: string };
   author: RawAuthor;
   commits?: { nodes: { commit: { statusCheckRollup: { contexts: { nodes: RawContext[] } } | null } }[] };
@@ -259,6 +262,7 @@ function toPullRequest(raw: RawPullRequest): PullRequest {
       return name ? [name] : [];
     }),
     headSha: raw.headRefOid,
+    baseBranch: raw.baseRefName,
     headCommittedAt: raw.headCommit?.nodes[0]?.commit.committedDate ?? null,
     updatedAt: raw.updatedAt,
     mergedAt: raw.mergedAt,

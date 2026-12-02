@@ -67,6 +67,7 @@ The board reads GitHub through the [`gh`](https://cli.github.com) CLI. Settings 
 {
   "sources": [{ "org": "my-org", "ghUser": "my-work-account" }],
   "gateChecks": ["merge-queue/gate"],
+  "frozenBranchesCommand": "~/.config/relay/frozen-branches.sh",
   "reviewTeams": ["my-org/my-team"],
   "mergedDays": 7,
   "autoStatus": { "enabled": true, "model": "@smol" }
@@ -77,6 +78,7 @@ The board reads GitHub through the [`gh`](https://cli.github.com) CLI. Settings 
 |---|---|
 | `sources` | Orgs to search, each with the `gh` account to use (`gh auth token --user`). Default: everything gh's active account sees. |
 | `gateChecks` | Checks that gate merging instead of testing code. They never count as CI running, and block the PR when they fail. |
+| `frozenBranchesCommand` | Optional shell command whose stdout is a JSON object mapping `"owner/repo:branch"` (or `"owner/repo"`) to a short freeze reason (e.g. `"Code freeze"`). Approved PRs targeting a frozen branch land in Approved · blocked and stay off Up next. Output is cached for 10 minutes. |
 | `reviewTeams` | Teams whose review requests count as waiting on you. Default: every team you are on, which can include busy admin teams. |
 | `mergedDays` | How far back the Merged section goes. Default 7. |
 | `autoStatus` | Relay filling in task cards (and forgotten Review and Fix CI results) when agents don't report. `enabled` turns it on or off (default on); `model` is the omp model it asks, a `provider/id` with an optional `:level` or a role alias (default `@smol`, omp's fast role). New tasks from the board get their titles from the same model, even with `enabled` off. |

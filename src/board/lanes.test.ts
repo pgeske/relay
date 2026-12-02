@@ -138,6 +138,26 @@ describe("lanes", () => {
   test("an approved PR with CI still running is not ready yet", () => {
     expect(laneOf(pr({ reviewDecision: "APPROVED", checks: [{ name: "test", state: "pending" }] }))).toBe("approved-blocked");
   });
+
+  test("an approved PR targeting a frozen branch lands in Approved · blocked with the freeze reason", () => {
+    const frozenBranches = new Map([["acme/api:main", "Code freeze"]]);
+    const board = buildBoard(
+      {
+        mine: [
+          pr({ number: 1, reviewDecision: "APPROVED", baseBranch: "main" }),
+          pr({ number: 2, reviewDecision: "APPROVED", baseBranch: "staging" }),
+          pr({ number: 3, reviewDecision: "REVIEW_REQUIRED", baseBranch: "main" }),
+        ],
+        reviewRequested: [],
+        merged: [],
+      },
+      [GATE],
+      { frozenBranches },
+    );
+    expect(board.lanes["approved-blocked"].map((card) => [card.pr.number, card.mergeBlocker])).toEqual([[1, "Code freeze"]]);
+    expect(board.lanes.ready.map((card) => card.pr.number)).toEqual([2]);
+    expect(board.lanes["agent-review"].map((card) => card.pr.number)).toEqual([3]);
+  });
 });
 
 test("bot review requests are counted per bot, not listed", () => {
