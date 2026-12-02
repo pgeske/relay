@@ -27,11 +27,11 @@ struct LastLook: Codable, Equatable {
         }
     }
 
-    /// Only an actively working agent is "moving"; legacy "progress" counts as waiting on others.
+    /// Only an actively working agent is "moving"; legacy "progress" counts as on hold.
     private static func place(of card: TaskCard, in column: TaskColumn) -> String {
         if column.id == "ship" || column.id == "done" { return column.id }
         if card.turn.id == "agent" { return "moving" }
-        if card.turn.id == "progress" { return "others" }
+        if card.turn.id == "progress" { return "hold" }
         return card.turn.id
     }
 
@@ -52,12 +52,14 @@ struct LastLook: Codable, Equatable {
     private static func news(from before: String?, to now: String) -> (label: String, rank: Int)? {
         switch now {
         case "you": ("Now needs you", 0)
-        case "ship": ("Ready to ship", 1)
-        case "done": ("Shipped", 2)
-        case "others": ("Now waiting on others", 3)
-        case "moving": (before == nil ? "New" : "Moving again", 4)
-        case "blocked": ("Set aside", 5)
-        default: before == nil ? ("New", 4) : nil
+        case "bump": ("Time to bump", 1)
+        case "ship": ("Ready to ship", 2)
+        case "done": ("Shipped", 3)
+        case "others": ("Now waiting on others", 4)
+        case "hold": ("Now on hold", 5)
+        case "moving": (before == nil ? "New" : "Moving again", 6)
+        case "blocked": ("Set aside", 7)
+        default: before == nil ? ("New", 6) : nil
         }
     }
 }

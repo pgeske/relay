@@ -21,7 +21,7 @@ type WorkStage = (typeof WORK_STAGES)[number];
 /** What a stopped agent waits on: the user, someone/something else, or nothing because it says it's finished. */
 type WaitingOn = BlockedOn | "finished";
 
-const WAITING_TEXT: Record<BlockedOn, string> = { me: "waiting on you", others: "waiting on others", progress: "waiting on others" };
+const WAITING_TEXT: Record<BlockedOn, string> = { me: "waiting on you", others: "waiting on others", hold: "on hold", progress: "on hold" };
 
 export type StatusDecision =
   | { accurate: true }
@@ -103,7 +103,7 @@ export function agentSaidWhatItWaitsOn(messages: Message[], taskId: number): boo
   if (!last || last.name !== "bash") return false;
   const command = bashCommand(last.argsJson);
   const update = /\brelay task update(?:\s+(?:T-?)?(\d+)\b)?/i.exec(command);
-  if (!update || !/--blocked-on\b|--in-progress\b/.test(command)) return false;
+  if (!update || !/--blocked-on\b|--in-progress\b|--bumped\b/.test(command)) return false;
   if (update[1] !== undefined && Number(update[1]) !== taskId) return false;
   return !blocks.some((block) => block.type === "toolResult" && block.toolCallId === last.id && block.isError);
 }
@@ -128,18 +128,20 @@ export function statusPrompt(task: Task, moment: Moment, transcript: string, now
   const asked = task.details ? `\nWhat the user asked for:\n${clip(task.details, 1500)}\n` : "";
   const fields =
     moment === "stopped"
-      ? `{"accurate": false, "stage": "...", "status": "...", "waiting_on": "me" | "others" | "finished", "reason": "..."}`
+      ? `{"accurate": false, "stage": "...", "status": "...", "waiting_on": "me" | "others" | "hold" | "finished", "reason": "..."}`
       : `{"accurate": false, "stage": "...", "status": "..."}`;
   const waitingRules =
     moment === "stopped"
       ? `
 - waiting_on: what has to happen before the task moves again:
   - "finished": the agent says the whole task is done and checked.
-  - "others": stopped waiting on someone or something besides the user: a reviewer's approval, another team's answer or change, CI running, a deploy/rollout baking, a background pipeline, an access grant, or a stuck/failed system nobody here can fix.
+  - "others": stopped waiting on people who could be bumped if they don't respond: a reviewer's approval, another team's answer or change, an access grant, someone's sign-off. If it waits on both people (like PR reviews) and an unmovable event (like a freeze), pick "others" when getting the people's input now still helps.
+  - "hold": stopped waiting on something you can't bump: a code freeze, a scheduled date or rollout window, other tasks or sub-streams finishing first, CI running, a deploy/rollout baking, a background pipeline, or a broken system nobody here can unblock.
   - "me": stopped until the user acts, and they can: answer a question, make a decision, approve, send a message the agent drafted, log in, look at something before the agent goes on. Only when the agent truly can't go on without the user.
 - reason: what exactly, in one short line. Leave it empty for "finished".
   - For "me": tell the user what to do next as a direct, active imperative starting with a verb ("Review the design doc", "Send the Slack draft", "Pick a rollout order") or a direct question ("Which datacenter goes first?"). Avoid passive phrasing like "Design doc awaiting your review" or "PR has feedback to address".
-  - For "others": say what it waits on ("CI running on PR #12", "Waiting on storage team's approval").`
+  - For "others": say who it waits on ("Waiting on storage team's approval").
+  - For "hold": say what it waits on ("Code freeze until Dec 7", "CI running on PR #12").`
       : "";
   return `An AI agent works on a task for the user in a terminal session. It is supposed to keep the user's task board current, but it often forgets or reports late. Read the end of its session and say what the board should show now.
 
@@ -186,8 +188,8 @@ export function parseStatusDecision(reply: string, moment: Moment): StatusDecisi
   if (moment === "stopped") {
     const answered = [...BLOCKERS, "finished"].find((candidate) => candidate === answer.waiting_on) as WaitingOn | undefined;
     if (!answered) return null;
-    // Legacy "progress" maps to "others": nothing is running in the session while it waits.
-    waitingOn = answered === "progress" ? "others" : answered;
+    // Legacy "progress" (CI, rollout, bake) maps to "hold": unmovable external wait, not people to bump.
+    waitingOn = answered === "progress" ? "hold" : answered;
   }
   const reason = waitingOn !== "finished" && typeof answer.reason === "string" ? oneLine(answer.reason, STATUS_CHARS) : "";
   return { accurate: false, stage, status, waitingOn, reason: waitingOn && reason ? reason : null };
@@ -218,8 +220,8 @@ function applyToCurrent(db: Database, seen: Task, decision: StatusDecision & { a
   const blocked = decision.waitingOn
     ? { on: decision.waitingOn, reason: decision.reason }
     : // The agent is working, so it isn't waiting on you (or a stale progress note); what it waits on elsewhere stands.
-      task.blockedOn === "others"
-      ? { on: "others" as const, reason: task.blockedReason }
+      task.blockedOn === "others" || task.blockedOn === "hold"
+      ? { on: task.blockedOn, reason: task.blockedReason }
       : null;
   const sameBlock = (blocked?.on ?? null) === task.blockedOn && (blocked?.reason ?? null) === task.blockedReason;
   if (decision.stage === task.stage && decision.status === task.status && sameBlock) return null;

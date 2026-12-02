@@ -1,8 +1,9 @@
 import type { SessionStatus } from "../server/sessions.ts";
 import type { PullRequest } from "./github.ts";
-import type { Board, CiState, Lane } from "./lanes.ts";
-import { actionBriefKey, followsSession, taskRef, type RelatedTask, type Task, type TaskEvent, type TaskPr, type TaskRelations, type TaskSession, type TaskStage, type WorkstreamSummary } from "./taskStore.ts";
+import { WAITING_ON_PEOPLE, waitingAsks, type Board, type CiState, type Lane } from "./lanes.ts";
+import { actionBriefKey, followsSession, taskRef, type RelatedTask, type Task, type TaskEvent, type TaskPr, type TaskRelations, type TaskSession, type TaskStage, type WaitKind, type WorkstreamSummary } from "./taskStore.ts";
 import { timeAgo, type Confirm, type Tone } from "./view.ts";
+import { waitText } from "./workstreams.ts";
 
 /**
  * The Tasks board: every task you have in flight, in a column per stage, so a glance says how close
@@ -30,32 +31,37 @@ const COLUMNS: { id: TaskColumn; title: string; hint: string }[] = [
 
 /**
  * Whose move a task waits on, said at the top of its card: you (a plan to approve, a question, a PR
- * to move along, an agent that stopped, a delivery to ship), its agent while it works, nobody because
- * something is moving it along on its own (a rollout, CI), anyone else (a team, reviewers), or nobody
+ * to move along, an agent that stopped, a delivery to ship), its agent while it works, people you've
+ * waited on for 24h+ and should bump (`bump`), people you asked recently (`others`), something
+ * unmovable you can't bump (`hold`: a freeze, scheduled date, other tasks, CI, a bake), or nobody
  * at all: you blocked it, no session is open, or it hasn't started.
  */
-export type Turn = "you" | "agent" | "progress" | "others" | "blocked" | "idle" | "idea" | "done";
+export type Turn = "you" | "agent" | "progress" | "bump" | "others" | "hold" | "blocked" | "idle" | "idea" | "done";
+
+/** How long waiting on people goes before the board flags the task to bump. */
+export const BUMP_AFTER_MS = 24 * 60 * 60 * 1000;
 
 const TURN_LABELS: Record<Turn, string> = {
   you: "Needs you",
   agent: "Agent working",
   progress: "In progress",
+  bump: "Time to bump",
   others: "Waiting on others",
+  hold: "On hold",
   blocked: "Blocked",
   idle: "Idle",
   idea: "Not started",
   done: "Shipped",
 };
 
-/** A column's cards, top to bottom: your move first, then what's moving, then others', then what's parked. */
-const TURN_ORDER: Turn[] = ["you", "agent", "progress", "others", "blocked", "idle", "idea", "done"];
+/** A column's cards, top to bottom: your move first, then what's moving, then what to bump, then people, then unmovable holds, then what's parked. */
+const TURN_ORDER: Turn[] = ["you", "agent", "progress", "bump", "others", "hold", "blocked", "idle", "idea", "done"];
 
 const DONE_SHOWN_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** What a task card's controls ask relay's server: `POST /api/board/tasks/actions/<action>` with the card's `id`. */
-export const TASK_ACTIONS = ["start", "approve-plan", "open", "refresh", "ship", "send-back", "block", "resume", "unblock", "done", "reopen", "delete", "add-dependency", "remove-dependency", "rename"] as const;
+export const TASK_ACTIONS = ["start", "approve-plan", "open", "refresh", "bump", "mark-bumped", "ship", "send-back", "block", "resume", "unblock", "done", "reopen", "delete", "add-dependency", "remove-dependency", "rename"] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
-/** What an untracked session's controls ask: the same endpoint, with the session's `sessionFile`. */
 export const SESSION_ACTIONS = ["open-session", "track", "dismiss", "close-session"] as const;
 export type SessionAction = (typeof SESSION_ACTIONS)[number];
 
@@ -101,6 +107,8 @@ export interface TaskInputs {
   summaries: Map<string, WorkstreamSummary>;
   /** Short versions of long status lines and reasons, keyed by the text each shortens. */
   briefs: Map<string, string>;
+  /** Cached wait-kind classifications (`people` vs `hold`) for `blockedOn === "others"` texts. */
+  waitKinds?: Map<string, WaitKind>;
   now: Date;
 }
 
@@ -242,9 +250,11 @@ export interface TaskBoardView {
  */
 export interface OverviewView {
   upNext: UpNextView[];
+  /** Tasks waiting on people for 24h+ that you may want to bump, oldest first. */
+  toBump: number[];
   workstreams: WorkstreamView[];
-  /** Open tasks not waiting on you: moving along (an agent working, or on their own), waiting on others, or parked (set aside, idle, not started). */
-  counts: { moving: number; waiting: number; parked: number };
+  /** Open tasks not waiting on you: moving (agent working), ready to bump, waiting on others (<24h), on hold (unmovable), or parked. */
+  counts: { moving: number; bump: number; waiting: number; hold: number; parked: number };
 }
 
 /** A task that needs you, and why it's ranked where it is ("Unblocks T-4 · waiting 2h"). */
@@ -270,6 +280,8 @@ export interface WorkstreamView {
   parts: WorkstreamPartView[];
   /** Its open tasks that need you, its parts' included. */
   needsYou: number;
+  /** Its open tasks waiting on people for 24h+ that are ready to bump, its parts' included. */
+  toBump: number;
   /** Its tasks shipped in the last week, its parts' included. */
   shipped: number;
 }
@@ -307,6 +319,10 @@ interface PrPlace {
   lane: Lane | "merged";
   ci: CiState;
   mergeBlocker: string | null;
+  /** Since when the PR has waited on its current reviewers (oldest unanswered ask's last bump/ask, else PR updatedAt). */
+  waitingSince: string | null;
+  /** When every unanswered ask on this PR was last bumped (oldest of those bump times); null if any wasn't bumped yet. */
+  lastBumpedAt: string | null;
 }
 
 /** Where each of your PRs is on the PR board, keyed by "owner/repo#number". */
@@ -314,33 +330,47 @@ function prPlaces(board: Board | null): Map<string, PrPlace> {
   const places = new Map<string, PrPlace>();
   if (!board) return places;
   for (const [lane, cards] of Object.entries(board.lanes) as [Lane, Board["lanes"][Lane]][]) {
-    for (const card of cards) places.set(`${card.pr.repo}#${card.pr.number}`, { pr: card.pr, lane, ci: card.ci, mergeBlocker: card.mergeBlocker });
+    for (const card of cards) {
+      const waiting = waitingAsks(card.approval);
+      const waitingSince = waiting.length
+        ? waiting.map((ask) => ask.bumpedAt ?? ask.askedAt).toSorted()[0]!
+        : card.pr.updatedAt;
+      const lastBumpedAt = waiting.length && waiting.every((ask) => ask.bumpedAt !== null)
+        ? waiting.map((ask) => ask.bumpedAt!).toSorted()[0]!
+        : null;
+      places.set(`${card.pr.repo}#${card.pr.number}`, { pr: card.pr, lane, ci: card.ci, mergeBlocker: card.mergeBlocker, waitingSince, lastBumpedAt });
+    }
   }
-  for (const pr of board.merged) places.set(`${pr.repo}#${pr.number}`, { pr, lane: "merged", ci: "none", mergeBlocker: null });
+  for (const pr of board.merged) places.set(`${pr.repo}#${pr.number}`, { pr, lane: "merged", ci: "none", mergeBlocker: null, waitingSince: null, lastBumpedAt: null });
   return places;
 }
 
-/** A task's PR as placing the task reads it: its lane, and for an approved one, what still stops it merging. */
+/** A task's PR as placing the task reads it: its lane, and for an approved or reviewing one, what still stops it. */
 export interface TaskPrPlace {
   ref: string;
   lane: Lane | "merged" | null;
   ci?: CiState;
   mergeBlocker?: string | null;
+  waitingSince?: string | null;
+  lastBumpedAt?: string | null;
 }
 
 /**
  * Why an approved PR can't merge yet, and whose move that is: red CI or conflicts need someone to fix
- * them (you, or the agent you ask); running CI, a merge gate, or branch rules wait on something else.
+ * them (you, or the agent you ask); missing approvals wait on people; running CI or non-people gates
+ * (branch rules, freezes) are unmovable holds.
  */
-function approvedButBlocked(pr: TaskPrPlace): { turn: Turn; reason: string } {
+function approvedButBlocked(pr: TaskPrPlace): { turn: "you" | "others" | "hold"; reason: string; waitingSince: string | null } {
   const ref = short(pr.ref);
-  if (pr.ci === "failed") return { turn: "you", reason: `Fix CI on ${ref}` };
-  if (pr.mergeBlocker === "Merge conflicts") return { turn: "you", reason: `Resolve conflicts on ${ref}` };
-  if (pr.mergeBlocker === "Behind its base branch") return { turn: "you", reason: `Update ${ref} from base branch` };
-  if (pr.mergeBlocker) return { turn: "others", reason: `${ref}: ${pr.mergeBlocker.charAt(0).toLowerCase()}${pr.mergeBlocker.slice(1)}` };
-  return { turn: "others", reason: `${ref}: CI running` };
+  if (pr.ci === "failed") return { turn: "you", reason: `Fix CI on ${ref}`, waitingSince: null };
+  if (pr.mergeBlocker === "Merge conflicts") return { turn: "you", reason: `Resolve conflicts on ${ref}`, waitingSince: null };
+  if (pr.mergeBlocker === "Behind its base branch") return { turn: "you", reason: `Update ${ref} from base branch`, waitingSince: null };
+  if (pr.mergeBlocker) {
+    const turn = WAITING_ON_PEOPLE.test(pr.mergeBlocker) ? "others" : "hold";
+    return { turn, reason: `${ref}: ${pr.mergeBlocker.charAt(0).toLowerCase()}${pr.mergeBlocker.slice(1)}`, waitingSince: pr.waitingSince ?? null };
+  }
+  return { turn: "hold", reason: `${ref}: CI running`, waitingSince: null };
 }
-
 function short(ref: string): string {
   // "acme/api#12" → "api#12": cards are narrow.
   return ref.replace(/^[^/]+\//, "");
@@ -373,9 +403,14 @@ interface Placement {
  * stopped without saying anything is waiting on you too: that's how a task you meant to finish in
  * fifteen minutes gets forgotten.
  */
-export function placeTask(task: Task, sessions: TaskSessionLink[], prs: TaskPrPlace[], now: Date): Placement {
+export function placeTask(task: Task, sessions: TaskSessionLink[], prs: TaskPrPlace[], now: Date, waitKinds: Map<string, WaitKind> = new Map()): Placement {
   const ago = (iso: string | null) => since(iso, now);
   const place = (turn: Turn, reason: string | null, at: string, sinceAt: string | null = null): Placement => ({ turn, reason, since: ago(sinceAt), delivered: false, quick: false, at });
+  const placePeople = (reason: string | null, at: string, sinceAt: string | null): Placement => {
+    const refAt = sinceAt ?? at;
+    const bump = now.getTime() - new Date(refAt).getTime() >= BUMP_AFTER_MS;
+    return place(bump ? "bump" : "others", reason, refAt, bump ? refAt : sinceAt);
+  };
   if (task.stage === "done") return place("done", timeAgo(task.doneAt ?? task.updatedAt, now), task.doneAt ?? task.updatedAt);
   if (task.pausedAt) return place("blocked", `Was in ${STAGE_LABELS[task.stage]}`, task.pausedAt, task.pausedAt);
 
@@ -398,14 +433,29 @@ export function placeTask(task: Task, sessions: TaskSessionLink[], prs: TaskPrPl
   if (fixNeeded) return place("you", fixNeeded.reason, task.updatedAt);
   const feedbackPr = open.find((pr) => pr.lane === "changes-requested");
   if (feedbackPr) return place("you", `Address feedback on ${short(feedbackPr.ref)}`, task.updatedAt);
-  if (task.blockedOn === "others" || task.blockedOn === "progress") return place("others", task.blockedReason, task.blockedAt ?? task.updatedAt, task.blockedAt);
+  if (task.blockedOn === "hold" || task.blockedOn === "progress") return place("hold", task.blockedReason, task.blockedAt ?? task.updatedAt, task.blockedAt);
+  if (task.blockedOn === "others") {
+    const text = waitText(task);
+    if (text && waitKinds.get(text) === "hold") return place("hold", task.blockedReason, task.blockedAt ?? task.updatedAt, task.blockedAt);
+    // If every open human-review PR on this task was bumped on the PR board after blockedAt, reset the wait clock to that bump.
+    const reviewing = open.filter((pr) => pr.lane === "human-review");
+    let waitSince = task.blockedAt ?? task.updatedAt;
+    if (reviewing.length > 0 && reviewing.every((pr) => pr.lastBumpedAt && pr.lastBumpedAt > waitSince)) {
+      waitSince = reviewing.map((pr) => pr.lastBumpedAt!).toSorted()[0]!;
+    }
+    return placePeople(task.blockedReason, waitSince, task.blockedAt || waitSince !== task.updatedAt ? waitSince : null);
+  }
   // A PR waiting for a click from you comes before one waiting on CI or reviewers.
   const needsReview = open.find((pr) => pr.lane === "agent-review");
   if (needsReview) return place("you", `Run agent review on ${short(needsReview.ref)}`, task.updatedAt);
-  const waiting = approved[0];
-  if (waiting) return place(waiting.turn, waiting.reason, task.updatedAt);
-  const inReview = open.find((pr) => pr.lane === "human-review");
-  if (inReview) return place("others", `${short(inReview.ref)} is waiting on reviewers`, task.updatedAt);
+  const inReview = open
+    .filter((pr) => pr.lane === "human-review")
+    .toSorted((a, b) => (a.waitingSince ?? task.updatedAt).localeCompare(b.waitingSince ?? task.updatedAt))[0];
+  const waitingPeople = approved.find((blocker) => blocker.turn === "others");
+  if (waitingPeople) return placePeople(waitingPeople.reason, waitingPeople.waitingSince ?? task.updatedAt, waitingPeople.waitingSince);
+  if (inReview) return placePeople(`${short(inReview.ref)} is waiting on reviewers`, inReview.waitingSince ?? task.updatedAt, inReview.waitingSince ?? null);
+  const waitingHold = approved[0];
+  if (waitingHold) return place("hold", waitingHold.reason, task.updatedAt);
 
   const idle = onTask.filter((session) => session.live?.status === "idle").toSorted((a, b) => (b.activeAt ?? "").localeCompare(a.activeAt ?? ""))[0];
   if (idle) return place("you", "Check why the agent stopped", idle.activeAt ?? task.updatedAt, idle.activeAt);
@@ -473,6 +523,7 @@ const EVENT_TEXT: Record<TaskEvent["kind"], (event: TaskEvent) => string> = {
   status: (event) => event.text ?? "Status update",
   blocked: (event) => `Blocked${event.text ? `: ${event.text}` : ""}`,
   "in-progress": (event) => `In progress${event.text ? `: ${event.text}` : ""}`,
+  bumped: (event) => `Bumped${event.text ? `: ${event.text}` : ""}`,
   unblocked: () => "Unblocked",
   plan: () => "Wrote a plan",
   "plan-approved": () => "You approved the plan",
@@ -492,7 +543,20 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
   const { now } = inputs;
   const linked = [...inputs.prs.values()].filter((pr) => pr.taskId === task.id).map((pr) => `${pr.repo}#${pr.number}`);
   const prs = linked.map((ref) => ({ ref, place: places.get(ref) ?? null }));
-  const placement = placeTask(task, sessions, prs.map(({ ref, place }) => ({ ref, lane: place?.lane ?? null, ci: place?.ci, mergeBlocker: place?.mergeBlocker })), now);
+  const placement = placeTask(
+    task,
+    sessions,
+    prs.map(({ ref, place }) => ({
+      ref,
+      lane: place?.lane ?? null,
+      ci: place?.ci,
+      mergeBlocker: place?.mergeBlocker,
+      waitingSince: place?.waitingSince,
+      lastBumpedAt: place?.lastBumpedAt,
+    })),
+    now,
+    inputs.waitKinds,
+  );
   const primary = primarySession(sessions);
   const ref = taskRef(task.id);
 
@@ -521,9 +585,26 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
     steps.push(action("start", "Start", `Open a new session${task.cwd ? ` in ${task.cwd}` : ""} and hand it this task`, { running: "Starting…" }));
   }
 
+  const onTaskSession = primarySession(sessions.filter((session) => session.onTask));
+  if (placement.turn === "bump" && onTaskSession && steps.length === 0) {
+    steps.push(
+      action("bump", "Bump", "Ask this task's session to check for replies and draft a bump if still waiting", {
+        confirm: {
+          title: `Bump ${ref}?`,
+          message: "Asks the task's session to check whether the people it waits on have responded, and if not, draft a short bump for you to send. It only drafts; you send it.",
+          button: "Draft Bump",
+          destructive: false,
+        },
+        running: "Drafting bump…",
+      }),
+    );
+  }
+
   const menu: TaskActionView[] = [];
   // The watcher only sees the session; Refresh also has the agent check what changed outside it, like a draft you sent.
-  const onTaskSession = primarySession(sessions.filter((session) => session.onTask));
+  if (placement.turn === "bump") {
+    menu.push(action("mark-bumped", "Mark Bumped", "Reset the 24h wait timer because you already bumped them"));
+  }
   if (followsSession(task) && onTaskSession) {
     const hint =
       onTaskSession.live?.status === "working"
@@ -597,8 +678,8 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
     sortKey: placement.at,
     brief: briefOf(task, placement, inputs.briefs),
   };
-  // Stopped until someone acts, you or others, is Blocked; the stage columns hold what's moving.
-  const stopped = task.pausedAt || placement.turn === "you" || placement.turn === "others";
+  // Stopped until someone acts, you or others, or on an unmovable hold, is Blocked; the stage columns hold what's moving.
+  const stopped = task.pausedAt || placement.turn === "you" || placement.turn === "bump" || placement.turn === "others" || placement.turn === "hold";
   const column: TaskColumn = placement.delivered ? "ship" : stopped ? "blocked" : task.stage;
   return { card, column, quick: placement.quick };
 }
@@ -623,11 +704,12 @@ function briefOf(task: Task, placement: Placement, briefs: Map<string, string>):
   }
 }
 
-/** Your move on top, then the agent's, then others', then what's parked. Within each, the one waiting longest first where it waits on someone; else the most recent first. */
+/** Your move on top, then the agent's, then bumpable, then others', then holds, then what's parked. Within each wait state, the one waiting longest first; else most recent first. */
 function byTurn(a: TaskCardView, b: TaskCardView): number {
   const turns = TURN_ORDER.indexOf(a.turn.id) - TURN_ORDER.indexOf(b.turn.id);
   if (turns !== 0) return turns;
-  return a.turn.id === "you" || a.turn.id === "others" ? a.sortKey.localeCompare(b.sortKey) : b.sortKey.localeCompare(a.sortKey);
+  const waiting = a.turn.id === "you" || a.turn.id === "bump" || a.turn.id === "others" || a.turn.id === "hold";
+  return waiting ? a.sortKey.localeCompare(b.sortKey) : b.sortKey.localeCompare(a.sortKey);
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -693,16 +775,25 @@ function overviewOf(open: TaskCardView[], shipped: TaskCardView[], quick: Set<nu
       taskIds: workstream.direct.map((card) => card.id),
       parts: workstream.parts.map(({ part, cards }) => ({ id: `${workstream.name} › ${part}`, name: part, taskIds: cards.map((card) => card.id) })),
       needsYou: workstream.all.filter((card) => card.turn.id === "you").length,
+      toBump: workstream.all.filter((card) => card.turn.id === "bump").length,
       shipped: workstream.shipped,
     }),
   );
 
+  const toBump = open
+    .filter((card) => card.turn.id === "bump")
+    .toSorted((a, b) => a.sortKey.localeCompare(b.sortKey))
+    .map((card) => card.id);
+
   return {
     upNext,
+    toBump,
     workstreams,
     counts: {
       moving: open.filter((card) => MOVING.includes(card.turn.id)).length,
+      bump: toBump.length,
       waiting: open.filter((card) => card.turn.id === "others").length,
+      hold: open.filter((card) => card.turn.id === "hold").length,
       parked: open.filter((card) => card.turn.id === "blocked" || card.turn.id === "idle" || card.turn.id === "idea").length,
     },
   };

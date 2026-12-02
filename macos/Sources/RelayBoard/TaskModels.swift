@@ -16,6 +16,8 @@ struct TaskBoard: Decodable, Sendable {
 /// The board at a glance: what needs you, best first, then each workstream and its open tasks, by card id.
 struct Overview: Decodable, Sendable {
     var upNext: [UpNext]
+    /// Tasks waiting on people for 24h+ that you may want to bump; absent on older servers.
+    var toBump: [Int]?
     var workstreams: [Workstream]
     var counts: OverviewCounts
 }
@@ -39,6 +41,8 @@ struct Workstream: Decodable, Sendable, Identifiable {
     var parts: [WorkstreamPart]
     /// Its open tasks that need you, its parts' included.
     var needsYou: Int
+    /// Its open tasks waiting on people for 24h+, its parts' included; absent on older servers.
+    var toBump: Int?
     /// Shipped in the last week.
     var shipped: Int
 }
@@ -53,7 +57,9 @@ struct WorkstreamPart: Decodable, Sendable, Identifiable {
 /// Open tasks not waiting on you.
 struct OverviewCounts: Decodable, Sendable {
     var moving: Int
+    var bump: Int?
     var waiting: Int
+    var hold: Int?
     var parked: Int
 }
 
@@ -121,9 +127,9 @@ struct TaskStatus: Decodable, Sendable, Hashable {
 }
 
 struct Turn: Decodable, Sendable, Hashable {
-    /// "you", "agent", "progress", "others", "blocked", "idle", "idea", or "done".
+    /// "you", "agent", "progress", "bump", "others", "hold", "blocked", "idle", "idea", or "done".
     var id: String
-    /// "Needs you", "Agent working".
+    /// "Needs you", "Agent working", "Time to bump", "Waiting on others", "On hold".
     var label: String
     /// What exactly it waits on, when the label doesn't say it all.
     var reason: String?
@@ -131,6 +137,8 @@ struct Turn: Decodable, Sendable, Hashable {
     var since: String?
 
     var needsYou: Bool { id == "you" }
+    var needsBump: Bool { id == "bump" }
+    var isWaiting: Bool { id == "bump" || id == "others" || id == "hold" }
 }
 
 struct Plan: Decodable, Sendable, Hashable {

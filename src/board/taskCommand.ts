@@ -33,6 +33,7 @@ import {
   taskSessions,
   taskWorkstreams,
   textBriefs,
+  waitKinds,
   workstreamSummaries,
   type BlockedOn,
   type Task,
@@ -53,12 +54,14 @@ Usage:
   relay task depend [<task>] <prerequisite>    Record that this task depends on another
   relay task undepend [<task>] <prerequisite>  Remove that dependency
   relay task update [<task>] [--title <text>] [--stage <stage>] [--status <text>]
-                    [--blocked-on me|others] [--reason <text>] [--pr <pr>]
+                    [--blocked-on me|others|hold] [--reason <text>] [--bumped] [--pr <pr>]
                                       Report where it stands. --title sets a clearer title;
-                                      --blocked-on: stopped until you (me) or someone/something
-                                      else (others: reviewers, another team, CI, a rollout) moves.
-                                      A status/stage update without --blocked-on clears it;
-                                      --pr makes a PR part of it
+                                      --blocked-on: stopped until you (me), people you can
+                                      bump after 24h (others: reviewers, another team), or
+                                      something unmovable (hold: a freeze, a date, other
+                                      tasks, CI, a rollout). --bumped restarts the 24h wait
+                                      timer. A status/stage update without --blocked-on clears
+                                      it; --pr makes a PR part of it
   relay task plan [<task>] --summary <text|->
                                       Record the plan; unless the task skips plan approval,
                                       it waits for you to approve it on the board
@@ -122,6 +125,7 @@ export function assembleTasks(board: Board | null, live: Map<string, Pane>, now:
         workstreams: taskWorkstreams(db),
         summaries: workstreamSummaries(db),
         briefs: textBriefs(db),
+        waitKinds: waitKinds(db),
         now,
       },
       homedir(),
@@ -159,22 +163,23 @@ function parseStage(value: string | undefined): TaskStage | undefined {
   return value as TaskStage;
 }
 
-/** What the update says the task waits on: `--blocked-on me|others` (`--in-progress` maps to `others` for compatibility). */
+/** What the update says the task waits on: `--blocked-on me|others|hold` (`--in-progress` maps to `hold` for compatibility). */
 function parseBlocker(args: string[]): { on: BlockedOn; reason: string | null } | null {
   const named = flagValue(args, "--blocked-on");
   const inProgress = args.includes("--in-progress");
+  const bumped = args.includes("--bumped");
   const reason = flagValue(args, "--reason") ?? null;
   if (named !== undefined && inProgress) throw new Error("--blocked-on and --in-progress say different things; pick one");
-  const on = inProgress ? "others" : named;
+  const on = inProgress ? "hold" : (named ?? (bumped && reason !== null ? "others" : undefined));
   if (on === undefined) {
-    if (reason !== null) throw new Error("--reason goes with --blocked-on me|others");
+    if (reason !== null) throw new Error("--reason goes with --blocked-on me|others|hold");
     return null;
   }
-  if (!inProgress && on !== "me" && on !== "others") throw new Error(`--blocked-on is me or others, not ${on}`);
+  if (!inProgress && on !== "me" && on !== "others" && on !== "hold") throw new Error(`--blocked-on is me, others, or hold, not ${on}`);
   return { on: on as BlockedOn, reason };
 }
 
-const BLOCK_TEXT: Record<BlockedOn, string> = { me: "blocked on you", others: "blocked on others", progress: "in progress" };
+const BLOCK_TEXT: Record<BlockedOn, string> = { me: "blocked on you", others: "waiting on others", hold: "on hold", progress: "on hold" };
 
 /** Puts the session this runs in on the task, so the board follows it; quietly does nothing outside relay. */
 async function linkThisSession(db: Database, taskId: number, at: string): Promise<boolean> {
@@ -248,13 +253,15 @@ async function update(args: string[]): Promise<void> {
   const at = new Date().toISOString();
   const stage = parseStage(flagValue(args, "--stage"));
   if (stage === "done") throw new Error("finish a task with `relay task done --summary -`: the user checks it on the board before it's done");
-  const blocked = parseBlocker(args);
+  const parsedBlocked = parseBlocker(args);
+  const bumped = args.includes("--bumped");
+  if (bumped && parsedBlocked && parsedBlocked.on !== "others") throw new Error("--bumped only goes with --blocked-on others");
   const status = flagValue(args, "--status");
   const rawTitle = flagValue(args, "--title");
   const title = rawTitle?.replace(/\s+/g, " ").trim();
   if (rawTitle !== undefined && !title) throw new Error("--title cannot be empty");
   const prRef = flagValue(args, "--pr");
-  const hasReport = stage !== undefined || status !== undefined || blocked !== null || (title === undefined && prRef === undefined);
+  const hasReport = stage !== undefined || status !== undefined || parsedBlocked !== null || bumped || (title === undefined && prRef === undefined);
   const db = openBoardStore();
   try {
     const task = await resolveTask(db, leadingRef(args));
@@ -264,7 +271,11 @@ async function update(args: string[]): Promise<void> {
     }
     let updated = task;
     if (title !== undefined) updated = renameTask(db, task.id, title, at);
-    if (hasReport) updated = reportTask(db, task.id, { stage, status, blocked, at });
+    if (hasReport) {
+      // `--bumped` on its own keeps the task waiting on others (with its current reason) and resets the 24h timer.
+      const blocked = parsedBlocked ?? (bumped ? { on: "others" as const, reason: task.blockedReason } : null);
+      updated = reportTask(db, task.id, { stage, status, blocked, resetWait: bumped, at });
+    }
     await joinIfFree(db, task.id, at);
     if (!hasReport) {
       console.log(`${taskRef(task.id)}: ${updated.title}${prRef ? ` (linked ${prRef})` : ""}`);

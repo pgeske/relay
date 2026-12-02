@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { openBoardStore } from "./store.ts";
 import {
   approvePlan,
+  bumpTask,
   changeDependency,
   createTask,
   createTaskTables,
@@ -16,9 +17,12 @@ import {
   recordPlan,
   reportTask,
   resumeTask,
+  saveWaitKinds,
   sendBack,
+  taskEvents,
   taskPrs,
   taskRelations,
+  waitKinds,
   type NewTask,
 } from "./taskStore.ts";
 
@@ -33,6 +37,29 @@ test("a report without a blocker clears the block, and a block that goes on keep
 
   const cleared = reportTask(db, id, { stage: "doing", blocked: null, at: "2026-11-04T12:00:00Z" });
   expect(cleared).toMatchObject({ blockedOn: null, blockedReason: null, blockedAt: null, stage: "doing", status: "Pinged them again" });
+});
+
+test("resetWait and bumpTask restart blockedAt and record a bumped event", () => {
+  const db = openBoardStore(":memory:");
+  const { id } = createTask(db, base);
+  reportTask(db, id, { blocked: { on: "others", reason: "Waiting on storage team" }, at: "2026-11-04T10:05:00Z" });
+  const bumped = reportTask(db, id, { blocked: { on: "others", reason: "Waiting on storage team" }, resetWait: true, at: "2026-11-05T12:00:00Z" });
+  expect(bumped).toMatchObject({ blockedOn: "others", blockedAt: "2026-11-05T12:00:00Z" });
+  expect(taskEvents(db).get(id)?.[0]).toMatchObject({ kind: "bumped", text: "Waiting on storage team" });
+
+  const bumpedAgain = bumpTask(db, id, "2026-11-06T14:00:00Z");
+  expect(bumpedAgain).toMatchObject({ blockedOn: "others", blockedReason: "Waiting on storage team", blockedAt: "2026-11-06T14:00:00Z" });
+  expect(taskEvents(db).get(id)?.[0]).toMatchObject({ kind: "bumped", at: "2026-11-06T14:00:00Z" });
+});
+
+test("waitKinds stores and prunes cached wait classifications", () => {
+  const db = openBoardStore(":memory:");
+  saveWaitKinds(db, new Map([["Code freeze until Monday", "hold"], ["Waiting on Sam", "people"]]), "2026-11-01T10:00:00Z", "2026-10-15T00:00:00Z");
+  expect(waitKinds(db).get("Code freeze until Monday")).toBe("hold");
+  expect(waitKinds(db).get("Waiting on Sam")).toBe("people");
+  saveWaitKinds(db, new Map([["Fresh wait", "people"]]), "2026-11-20T10:00:00Z", "2026-11-06T00:00:00Z");
+  expect(waitKinds(db).has("Code freeze until Monday")).toBe(false);
+  expect(waitKinds(db).get("Fresh wait")).toBe("people");
 });
 
 test("a revised plan needs approving again, approving moves an early task on to doing, and only the plan you read gets approved", () => {
@@ -129,6 +156,18 @@ test("a board from before tasks could be in progress lets them be, keeping its t
   // Opening it again leaves it alone.
   createTaskTables(db);
   expect(getTask(db, 1)?.blockedOn).toBe("progress");
+});
+
+test("a board with the pre-hold blocked_on CHECK migrates to allow hold while keeping existing tasks", () => {
+  const db = new Database(":memory:");
+  db.run(`CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, details TEXT, stage TEXT NOT NULL, status TEXT, status_at TEXT,
+    blocked_on TEXT CHECK (blocked_on IN ('me', 'others', 'progress')), blocked_reason TEXT, blocked_at TEXT, approve_plan INTEGER NOT NULL,
+    plan TEXT, plan_at TEXT, plan_approved_at TEXT, cwd TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, done_at TEXT
+  )`);
+  db.run("INSERT INTO tasks (title, stage, blocked_on, blocked_reason, approve_plan, created_at, updated_at) VALUES ('Freeze task', 'doing', 'others', 'Freeze until Monday', 0, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')");
+  createTaskTables(db);
+  expect(reportTask(db, 1, { blocked: { on: "hold", reason: "Freeze until Monday" }, at: "2026-11-04T10:00:00Z" })).toMatchObject({ blockedOn: "hold", blockedReason: "Freeze until Monday" });
 });
 
 test("a board from before projects were removed drops the projects table and project_id column, keeping its tasks", () => {

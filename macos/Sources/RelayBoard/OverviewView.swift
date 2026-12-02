@@ -16,7 +16,11 @@ struct OverviewView: View {
                 if !model.untrackedSessions.isEmpty {
                     UntrackedStrip(sessions: model.untrackedSessions)
                 }
+                let toBump = (overview.toBump ?? []).compactMap { cards[$0] }
                 UpNextSection(items: overview.upNext.compactMap { item in cards[item.id].map { (item, $0) } }, counts: overview.counts)
+                if !toBump.isEmpty {
+                    TimeToBumpSection(cards: toBump)
+                }
                 if let since = model.lastLook?.at, !changes.isEmpty {
                     SinceLastLookSection(since: since, changes: changes.compactMap { change in cards[change.id].map { (change, $0) } })
                 }
@@ -83,6 +87,20 @@ private struct SinceLastLookSection: View {
     }
 }
 
+/// Tasks that have been waiting on people for 24h+ and may need a follow-up.
+private struct TimeToBumpSection: View {
+    let cards: [TaskCard]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            OverviewHeader(title: "Time to bump", symbol: "bell.badge.fill", tint: .boardAmber)
+            RowList {
+                ForEach(cards) { OverviewRow(card: $0, detail: nil) }
+            }
+        }
+    }
+}
+
 private struct OverviewHeader: View {
     let title: String
     let symbol: String
@@ -125,11 +143,13 @@ private struct UpNextSection: View {
         }
     }
 
-    /// "3 moving on their own · 4 waiting on others · 2 parked", leaving out what's zero.
+    /// "3 moving without you · 1 to bump · 4 waiting on others · 2 on hold · 1 parked", leaving out what's zero.
     private var othersLine: String {
         let parts = [
             counts.moving > 0 ? "\(counts.moving) moving without you" : nil,
+            (counts.bump ?? 0) > 0 ? "\(counts.bump!) to bump" : nil,
             counts.waiting > 0 ? "\(counts.waiting) waiting on others" : nil,
+            (counts.hold ?? 0) > 0 ? "\(counts.hold!) on hold" : nil,
             counts.parked > 0 ? "\(counts.parked) parked" : nil,
         ].compactMap(\.self)
         return parts.isEmpty ? "Nothing else open." : parts.joined(separator: " · ")
@@ -233,6 +253,11 @@ private struct WorkstreamBlock: View {
                                 .font(.zoomed(.caption).weight(.semibold))
                                 .foregroundStyle(Color.boardOrange)
                         }
+                        if let toBump = workstream.toBump, toBump > 0 {
+                            Text("\(toBump) to bump")
+                                .font(.zoomed(.caption).weight(.semibold))
+                                .foregroundStyle(Color.boardAmber)
+                        }
                         if workstream.shipped > 0 {
                             Text("\(workstream.shipped) shipped this week")
                                 .font(.zoomed(.caption))
@@ -325,16 +350,24 @@ private struct OverviewRow: View {
                         Circle().fill(Color.boardBlue).frame(width: 5 * Zoom.shared.scale).offset(x: -7 * Zoom.shared.scale)
                     }
                 }
-                .help(changedTaskIds.contains(card.id) ? "\(card.turn.label) · moved since you last looked" : card.turn.label)
+                .help(changedTaskIds.contains(card.id) ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
             Text(card.title)
                 .font(.zoomed(.subheadline).weight(.medium))
                 .truncationMode(.tail)
                 .layoutPriority(1)
             Spacer(minLength: 8)
-            statusText
-                .font(.zoomed(.caption))
-                .truncationMode(.tail)
-                .frame(maxWidth: 380 * Zoom.shared.scale, alignment: .trailing)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                statusText
+                    .truncationMode(.tail)
+                if let waitAge {
+                    Text("· \(waitAge)")
+                        .monospacedDigit()
+                        .fixedSize()
+                        .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.secondary))
+                }
+            }
+            .font(.zoomed(.caption))
+            .frame(maxWidth: 380 * Zoom.shared.scale, alignment: .trailing)
             if let running = card.running {
                 Text(running).font(.zoomed(.caption)).foregroundStyle(Color.boardPurple).fixedSize()
             } else if let step = card.steps.first {
@@ -362,9 +395,16 @@ private struct OverviewRow: View {
 
     private var statusText: Text {
         let primary = [detail, card.brief ?? card.turn.reason].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
-        let primaryPart = Text(primary).foregroundStyle(card.turn.needsYou ? AnyShapeStyle(Color.boardOrange) : AnyShapeStyle(.secondary))
+        let primaryStyle: AnyShapeStyle = card.turn.needsYou ? AnyShapeStyle(Color.boardOrange) : card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.secondary)
+        let primaryPart = Text(primary).foregroundStyle(primaryStyle)
         guard let meta, !meta.isEmpty else { return primaryPart }
         let metaPart = Text(primary.isEmpty ? meta : " · \(meta)").foregroundStyle(.secondary)
         return primary.isEmpty ? metaPart : Text("\(primaryPart)\(metaPart)")
+    }
+
+    /// How long a waiting task has been waiting, so rows show at a glance whether a wait is fresh or stale.
+    private var waitAge: String? {
+        guard card.turn.isWaiting, let since = card.turn.since, since != "just now" else { return nil }
+        return since
     }
 }
