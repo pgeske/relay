@@ -7,6 +7,7 @@ import { notifyBoardChanged, onWorkstreamsWake } from "./boardEvents.ts";
 import { loadBoardConfig } from "./config.ts";
 import { openBoardStore } from "./store.ts";
 import {
+  actionBriefKey,
   listTasks,
   placeTasks,
   saveTextBriefs,
@@ -191,45 +192,61 @@ export async function groupTasks(db: Database, ask: Ask, now: Date): Promise<voi
 
 // Briefs
 
-/** Open tasks' status lines and reasons too long for a row that have no brief yet. */
-export function textsToBrief(tasks: Task[], briefs: Map<string, string>): string[] {
-  const texts = new Set<string>();
-  for (const task of tasks.filter((task) => task.stage !== "done")) {
-    for (const text of [task.status, task.blockedReason]) {
-      if (text && text.length > BRIEF_OVER_CHARS && !briefs.has(text)) texts.add(text);
-    }
-  }
-  return [...texts].slice(0, BRIEF_BATCH);
+/** One line to shorten or rephrase for a task's one-line brief. */
+export interface BriefRequest {
+  /** Cache key in `text_briefs`. */
+  key: string;
+  text: string;
+  /** True when the line tells the user what to do next (`blockedOn === "me"`), so it should read as an active imperative. */
+  action: boolean;
 }
 
-export function briefPrompt(texts: string[]): string {
-  const numbered = texts.map((text, index) => `${index + 1}. ${text}`).join("\n");
-  return `These are status lines from cards on someone's task board. Each is too long to read at a glance. Shorten each one.
+/** Open tasks' status lines and reasons that need a brief: long lines, plus any "needs you" reason so passive phrasing becomes a clear next step. */
+export function textsToBrief(tasks: Task[], briefs: Map<string, string>): BriefRequest[] {
+  const items = new Map<string, BriefRequest>();
+  for (const task of tasks.filter((task) => task.stage !== "done")) {
+    if (task.blockedOn === "me" && task.blockedReason) {
+      const key = actionBriefKey(task.blockedReason);
+      if (!briefs.has(key) && !items.has(key)) items.set(key, { key, text: task.blockedReason, action: true });
+    } else if (task.blockedReason && task.blockedReason.length > BRIEF_OVER_CHARS && !briefs.has(task.blockedReason) && !items.has(task.blockedReason)) {
+      items.set(task.blockedReason, { key: task.blockedReason, text: task.blockedReason, action: false });
+    }
+    if (task.status && task.status.length > BRIEF_OVER_CHARS && !briefs.has(task.status) && !items.has(task.status)) {
+      items.set(task.status, { key: task.status, text: task.status, action: false });
+    }
+  }
+  return [...items.values()].slice(0, BRIEF_BATCH);
+}
+
+export function briefPrompt(items: BriefRequest[]): string {
+  const numbered = items.map((item, index) => `${index + 1}. ${item.action ? `[action] ${item.text}` : item.text}`).join("\n");
+  return `These are lines from cards on someone's task board. Make each one short and easy to scan at a glance.
 
 ${numbered}
 
-- At most 6 plain words and under 45 characters, like "Waiting on Sam's review" or "CI running on the fix".
-- Keep what someone needs: who or what it waits on, a PR number, a person's name. Drop how it got there, versions, and detail.
+- At most 6 plain words and under 45 characters.
+- Lines marked [action] tell the user what to do next: write each as an active imperative starting with a verb ("Review the design doc", "Send the Slack draft", "Pick a plan tier") or a direct question ("Which region goes first?"). Never use passive phrasing like "X awaiting your review" or "X has feedback to address". If the line is already a short, direct action or question, keep its wording and details.
+- Unmarked lines are status or waiting lines: keep who or what it waits on, a PR number, or a person's name ("Waiting on Sam's review", "CI running on the fix"). Drop how it got there, versions, and detail.
 - Sentence case, no trailing period.
 
 Reply with only a JSON object mapping each number to its short line, like {"1": "Waiting on Sam's review"}.`;
 }
 
-export function parseBriefs(reply: string, texts: string[]): Map<string, string> {
+export function parseBriefs(reply: string, items: BriefRequest[]): Map<string, string> {
   const answer = jsonObject(reply);
   const briefs = new Map<string, string>();
   if (!answer) return briefs;
-  texts.forEach((text, index) => {
+  items.forEach((item, index) => {
     const brief = answer[String(index + 1)];
-    if (typeof brief === "string" && brief.trim()) briefs.set(text, oneLine(brief, BRIEF_CHARS).replace(/\.$/, ""));
+    if (typeof brief === "string" && brief.trim()) briefs.set(item.key, oneLine(brief, BRIEF_CHARS).replace(/\.$/, ""));
   });
   return briefs;
 }
 
 export async function briefTexts(db: Database, ask: Ask, now: Date): Promise<void> {
-  const texts = textsToBrief(listTasks(db), textBriefs(db));
-  if (texts.length === 0) return;
-  const briefs = parseBriefs(await ask(briefPrompt(texts)), texts);
+  const items = textsToBrief(listTasks(db), textBriefs(db));
+  if (items.length === 0) return;
+  const briefs = parseBriefs(await ask(briefPrompt(items)), items);
   saveTextBriefs(db, briefs, now.toISOString(), new Date(now.getTime() - BRIEF_KEPT_MS).toISOString());
   if (briefs.size > 0) notifyBoardChanged();
 }

@@ -644,6 +644,11 @@ export function textBriefs(db: Database): Map<string, string> {
   return new Map(db.query<{ text: string; brief: string }, []>("SELECT text, brief FROM text_briefs").all().map((row) => [row.text, row.brief]));
 }
 
+/** Key in `text_briefs` for a "needs you" reason, kept separate from plain status briefs so it can be phrased as an active next step. */
+export function actionBriefKey(text: string): string {
+  return `you:${text}`;
+}
+
 /** Keeps briefs written since `keepSince`, replacing any for the same texts; older ones go, since their texts have long changed. */
 export function saveTextBriefs(db: Database, briefs: Map<string, string>, at: string, keepSince: string): void {
   db.transaction(() => {

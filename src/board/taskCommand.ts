@@ -368,7 +368,7 @@ async function list(args: string[]): Promise<void> {
   console.log(lines.length ? lines.join("\n") : "No tasks yet. Register one with: relay task new <title>");
 }
 
-/** "Needs you: Plan ready for your approval (12m)", or just "Agent working". */
+/** "Needs you: Approve the plan (12m)", or just "Agent working". */
 function turnText(turn: TurnView): string {
   return `${turn.label}${turn.reason ? `: ${turn.reason}` : ""}${turn.since ? ` (${turn.since})` : ""}`;
 }

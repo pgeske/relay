@@ -311,7 +311,7 @@ private struct TurnLine: View {
         }
     }
 
-    /// "Plan ready for your approval · 12m", or just "12m".
+    /// "Approve the plan · 12m", or just "12m".
     private var detail: String? {
         switch (turn.reason, turn.since) {
         case (let reason?, let since?): "\(reason) · \(since)"
