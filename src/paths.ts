@@ -15,6 +15,7 @@ export const TOKEN_PATH = join(CONFIG_DIR, "token");
 /** Present when live voice calls are turned on with `relay voice on`. */
 export const VOICE_ENABLED_PATH = join(CONFIG_DIR, "voice-enabled");
 export const UPDATE_CACHE_PATH = join(CACHE_DIR, "latest-release.json");
+export const FREEZE_CACHE_PATH = join(CACHE_DIR, "frozen-branches.json");
 
 export const GITHUB_REPO = "pgeske/relay";
 export const SERVER_PORT = Number(process.env.RELAY_PORT ?? 7878);
