@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createFreezeCache, frozenBranchReason, parseFrozenBranches } from "./freezes.ts";
 
 describe("parseFrozenBranches", () => {
@@ -111,5 +114,57 @@ describe("createFreezeCache", () => {
     });
     expect((await cache.fetch(undefined)).size).toBe(0);
     expect(calls).toBe(0);
+  });
+
+  test("persists last good result across restarts when the hook fails on startup", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-freeze-test-"));
+    const cachePath = join(dir, "frozen-branches.json");
+    try {
+      const writer = createFreezeCache(async () => JSON.stringify({ "acme/api:main": "Holiday freeze" }), { cachePath });
+      expect((await writer.fetch("check-freezes")).get("acme/api:main")).toBe("Holiday freeze");
+
+      // Fresh process: peek sees persisted freezes immediately, and a failing first fetch keeps them.
+      let calls = 0;
+      const restarted = createFreezeCache(
+        async () => {
+          calls++;
+          throw new Error("vpn down");
+        },
+        { cachePath },
+      );
+      expect(restarted.peek("check-freezes").get("acme/api:main")).toBe("Holiday freeze");
+      expect((await restarted.fetch("check-freezes")).get("acme/api:main")).toBe("Holiday freeze");
+      expect(calls).toBe(1);
+
+      // A different command ignores the stale persisted entry.
+      expect(restarted.peek("other-command").size).toBe(0);
+
+      // When a later fetch succeeds with no freezes, the persisted cache clears too.
+      const lifted = createFreezeCache(async () => "{}", { cachePath });
+      expect((await lifted.fetch("check-freezes")).size).toBe(0);
+
+      const afterLift = createFreezeCache(
+        async () => {
+          throw new Error("offline");
+        },
+        { cachePath },
+      );
+      expect((await afterLift.fetch("check-freezes")).size).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("ignores a corrupted disk cache file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-freeze-test-"));
+    const cachePath = join(dir, "frozen-branches.json");
+    try {
+      writeFileSync(cachePath, "{not valid json", "utf8");
+      const cache = createFreezeCache(async () => JSON.stringify({ "acme/api:main": "Freeze" }), { cachePath });
+      expect(cache.peek("check-freezes").size).toBe(0);
+      expect((await cache.fetch("check-freezes")).get("acme/api:main")).toBe("Freeze");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
