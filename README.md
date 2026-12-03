@@ -111,6 +111,7 @@ Every tab runs an omp agent, and the tab bar shows each one's state. The first r
 |---|---|
 | Ctrl+N | New agent tab in the current folder |
 | Ctrl+K | Pick a tab from a list, with each agent's status |
+| Ctrl+Shift+K | Close all idle agent tabs, leaving running ones open |
 | Alt+Shift+[ / ] | Previous / next tab |
 | Ctrl+] | Zoom the current pane |
 | Ctrl+B or Ctrl+A | tmux prefix (prefix `d` detaches, prefix `&` closes a tab, prefix `B` opens the board) |
@@ -162,6 +163,7 @@ relay server install     Run the phone server in the background, starting at log
 relay server uninstall   Stop and remove the background phone server
 relay server status      Show whether the background phone server is running
 relay voice [on|off]     Turn phone voice calls on or off (off by default; Mac only)
+relay close-idle         Close all idle agent tabs, leaving running ones open
 relay update             Install the latest release
 relay reload             Re-apply relay's tmux config to the running session
 relay version            Print the version
