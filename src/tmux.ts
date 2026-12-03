@@ -389,6 +389,15 @@ export async function setGlobalOption(name: string, value: string | null): Promi
   await tmux(value === null ? ["set-option", "-gu", name] : ["set-option", "-g", name, value]);
 }
 
+/** Shows a brief status-bar notice on the attached tmux client, if any. */
+export async function displayMessage(message: string): Promise<void> {
+  try {
+    await tmux(["display-message", "--", message]);
+  } catch {
+    // No server or no attached client; ignore.
+  }
+}
+
 /** Re-applies relay's config to an already running server, e.g. after an update. */
 export async function reloadConfig(): Promise<void> {
   if ((await listTmuxSessions()).length === 0) return;

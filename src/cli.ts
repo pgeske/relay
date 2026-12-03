@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { boardCommand } from "./board/command.ts";
 import { taskCommand } from "./board/taskCommand.ts";
+import { closeIdleTabs } from "./closeIdle.ts";
 import { printPairing } from "./pair.ts";
 import { BOARD_APP_NAME } from "./paths.ts";
 import { runServer } from "./server/main.ts";
@@ -34,12 +35,13 @@ Usage:
   relay server uninstall   Stop and remove the background phone server
   relay server status      Show whether the background phone server is running
   relay voice [on|off]     Turn phone voice calls on or off (off by default; Mac only)
+  relay close-idle         Close all idle agent tabs, leaving running ones open
   relay update             Install the latest release
   relay reload             Re-apply relay's tmux config to the running session
   relay version            Print the version
 
-Inside relay: Ctrl+N new agent tab, Ctrl+K tab picker, Alt+Shift+[ / ] switch tabs,
-prefix B the PR board. Ctrl+B or Ctrl+A is the tmux prefix.`;
+Inside relay: Ctrl+N new agent tab, Ctrl+K tab picker, Ctrl+Shift+K close idle tabs,
+Alt+Shift+[ / ] switch tabs, prefix B the PR board. Ctrl+B or Ctrl+A is the tmux prefix.`;
 
 function hasCommand(command: string, args: string[]): boolean {
   return spawnSync(command, args, { stdio: "ignore" }).status === 0;
@@ -148,6 +150,14 @@ async function main(args: string[]): Promise<number | null> {
     case "voice":
       voiceCommand(rest[0]);
       return 0;
+    case "close-idle": {
+      const notify = rest.includes("--notify");
+      const unknown = rest.find((arg) => arg !== "--notify");
+      if (unknown) throw new Error(`unknown close-idle option: ${unknown}\n\n${HELP}`);
+      const { message } = await closeIdleTabs({ notify });
+      if (!notify) console.log(`${message}.`);
+      return 0;
+    }
     case "update":
       await update();
       return 0;
