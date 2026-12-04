@@ -24,36 +24,54 @@ struct OverviewView: View {
                     .controlSize(.large)
             }
         } else {
+            let zoom = Zoom.shared.scale
+            let space = Zoom.shared.spacingScale
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 0) {
                     if !model.untrackedSessions.isEmpty {
                         UntrackedStrip(sessions: model.untrackedSessions)
+                            .padding(.bottom, 16 * space)
                     }
                     let toBump = (overview.toBump ?? []).compactMap { cards[$0] }
                     UpNextSection(items: overview.upNext.compactMap { item in cards[item.id].map { (item, $0) } }, counts: overview.counts)
                     if !toBump.isEmpty {
+                        OverviewSectionDivider()
                         TimeToBumpSection(cards: toBump)
                     }
                     if let since = model.lastLook?.at, !changes.isEmpty {
+                        OverviewSectionDivider()
                         SinceLastLookSection(since: since, changes: changes.compactMap { change in cards[change.id].map { (change, $0) } })
                     }
                     if !overview.workstreams.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
+                        OverviewSectionDivider()
+                        VStack(alignment: .leading, spacing: 12 * space) {
                             OverviewHeader(title: "Workstreams", symbol: "square.stack.3d.up", tint: .secondary)
-                            ForEach(overview.workstreams) { WorkstreamBlock(workstream: $0, cards: cards) }
+                            VStack(alignment: .leading, spacing: 16 * space) {
+                                ForEach(overview.workstreams) { WorkstreamBlock(workstream: $0, cards: cards) }
+                            }
                         }
                     }
                     if !shipped.isEmpty {
+                        OverviewSectionDivider()
                         ShippedSection(cards: shipped)
                     }
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 18)
-                .frame(maxWidth: 920 * Zoom.shared.scale, alignment: .leading)
+                .padding(.horizontal, 24 * space)
+                .padding(.vertical, 20 * space)
+                .frame(maxWidth: 920 * zoom, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .environment(\.changedTaskIds, Set(changes.map(\.id)))
         }
+    }
+}
+
+/// Clean visual break between top-level sections of the Overview page.
+private struct OverviewSectionDivider: View {
+    var body: some View {
+        Divider()
+            .opacity(0.6)
+            .padding(.vertical, 16 * Zoom.shared.spacingScale)
     }
 }
 
@@ -80,11 +98,12 @@ private struct SinceLastLookSection: View {
     private let shown = 6
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let space = Zoom.shared.spacingScale
+        VStack(alignment: .leading, spacing: 10 * space) {
+            HStack(alignment: .center, spacing: 8 * space) {
                 OverviewHeader(title: "Since you last looked", symbol: "clock.arrow.circlepath", tint: .boardBlue)
                 Text(since, format: .relative(presentation: .named))
-                    .font(.zoomed(.callout))
+                    .font(.zoomed(.caption))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 Button("Mark Seen") { withAnimation(.snappy(duration: 0.25)) { model.markSeen() } }
@@ -97,8 +116,9 @@ private struct SinceLastLookSection: View {
             }
             if changes.count > shown {
                 Text("and \(changes.count - shown) more")
-                    .font(.zoomed(.callout))
+                    .font(.zoomed(.caption))
                     .foregroundStyle(.secondary)
+                    .padding(.leading, 4 * space)
             }
         }
     }
@@ -109,7 +129,7 @@ private struct TimeToBumpSection: View {
     let cards: [TaskCard]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10 * Zoom.shared.spacingScale) {
             OverviewHeader(title: "Time to bump", symbol: "bell.badge.fill", tint: .boardAmber)
             RowList {
                 ForEach(cards) { OverviewRow(card: $0, detail: nil) }
@@ -124,12 +144,15 @@ private struct OverviewHeader: View {
     let tint: Color
 
     var body: some View {
-        Label {
+        let zoom = Zoom.shared.scale
+        HStack(alignment: .center, spacing: 8 * zoom) {
+            Image(systemName: symbol)
+                .font(.zoomed(.body).weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: 20 * zoom, alignment: .center)
             Text(title)
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(tint)
+                .font(.zoomed(.title3).weight(.bold))
         }
-        .font(.zoomed(.title3).weight(.semibold))
     }
 }
 
@@ -140,7 +163,9 @@ private struct UpNextSection: View {
     let counts: OverviewCounts
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        VStack(alignment: .leading, spacing: 10 * space) {
             OverviewHeader(title: "Up next", symbol: "hand.raised.fill", tint: .boardOrange)
             if let (first, card) = items.first {
                 UpNextLead(card: card, item: first)
@@ -150,14 +175,34 @@ private struct UpNextSection: View {
                         ForEach(items.dropFirst(), id: \.0.id) { item, card in OverviewRow(card: card, meta: item.why) }
                     }
                 }
+                Text(othersLine)
+                    .font(.zoomed(.caption))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4 * space)
             } else {
-                Label("Nothing needs you right now.", systemImage: "checkmark.circle")
-                    .font(.zoomed(.body))
-                    .foregroundStyle(Color.boardGreen)
+                HStack(alignment: .firstTextBaseline, spacing: 8 * space) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.zoomed(.subheadline))
+                        .foregroundStyle(Color.boardGreen)
+                        .frame(width: 16 * zoom)
+                    VStack(alignment: .leading, spacing: 3 * space) {
+                        Text("Nothing needs you right now.")
+                            .font(.zoomed(.subheadline).weight(.medium))
+                            .foregroundStyle(Color.boardGreen)
+                        Text(othersLine)
+                            .font(.zoomed(.caption))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12 * space)
+                .padding(.vertical, 10 * space)
+                .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                }
             }
-            Text(othersLine)
-                .font(.zoomed(.callout))
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -183,8 +228,9 @@ private struct UpNextLead: View {
     @State private var showingDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
+        let space = Zoom.shared.spacingScale
+        VStack(alignment: .leading, spacing: 8 * space) {
+            VStack(alignment: .leading, spacing: 4 * space) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(card.ref).monospacedDigit()
                     if let workstream = item.workstream { Text("·"); Text(workstream) }
@@ -196,15 +242,15 @@ private struct UpNextLead: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 Text(card.title)
-                    .font(.zoomed(.title3).weight(.semibold))
+                    .font(.zoomed(.body).weight(.semibold))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "arrow.right")
-                    .font(.zoomed(.subheadline).weight(.semibold))
+                    .font(.zoomed(.caption).weight(.semibold))
                 Text(card.brief ?? card.turn.reason ?? card.turn.label)
-                    .font(.zoomed(.body).weight(.medium))
+                    .font(.zoomed(.subheadline).weight(.medium))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -236,7 +282,7 @@ private struct UpNextLead: View {
                 .padding(.top, 2)
             }
         }
-        .padding(14)
+        .padding(14 * space)
         .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.boardOrange.opacity(0.55), lineWidth: 1.5)
@@ -265,19 +311,25 @@ private struct WorkstreamBlock: View {
     }
 
     var body: some View {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        // Chevron column + gap equals the leading indent so title, summary, and tasks share one left rail.
+        let contentIndent = 20 * zoom
         let own = workstream.taskIds.compactMap { cards[$0] }
         let parts = workstream.parts.map { part in (part, part.taskIds.compactMap { cards[$0] }) }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8 * space) {
             Button {
                 withAnimation(.snappy(duration: 0.25)) { folded.toggle() }
             } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3 * space) {
+                    HStack(alignment: .center, spacing: 6 * zoom) {
                         Image(systemName: "chevron.right")
-                            .font(.zoomed(size: 10, weight: .bold))
+                            .font(.zoomed(size: 9, weight: .bold))
                             .foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(folded ? 0 : 90))
-                        Text(workstream.name).font(.zoomed(.body).weight(.semibold))
+                            .frame(width: 14 * zoom, alignment: .center)
+                        Text(workstream.name)
+                            .font(.zoomed(.body).weight(.semibold))
                         TurnDots(cards: own + parts.flatMap(\.1))
                         Spacer(minLength: 8)
                         if workstream.needsYou > 0 {
@@ -302,20 +354,23 @@ private struct WorkstreamBlock: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, 18 * Zoom.shared.scale)
+                            .padding(.leading, contentIndent)
                     }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .help(folded ? "Show its tasks" : "Fold its tasks away")
-            if !folded {
-                if !own.isEmpty {
-                    RowList { ForEach(own) { OverviewRow(card: $0, detail: nil) } }
+            if !folded && (!own.isEmpty || !parts.isEmpty) {
+                VStack(alignment: .leading, spacing: 10 * space) {
+                    if !own.isEmpty {
+                        RowList { ForEach(own) { OverviewRow(card: $0, detail: nil) } }
+                    }
+                    ForEach(parts, id: \.0.id) { part, partCards in
+                        WorkstreamPartBlock(part: part, cards: partCards)
+                    }
                 }
-                ForEach(parts, id: \.0.id) { part, partCards in
-                    WorkstreamPartBlock(part: part, cards: partCards)
-                }
+                .padding(.leading, contentIndent)
             }
         }
     }
@@ -327,20 +382,24 @@ private struct WorkstreamPartBlock: View {
     let cards: [TaskCard]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 6) {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        let rowIndent = 16 * zoom
+        VStack(alignment: .leading, spacing: 6 * space) {
+            HStack(alignment: .center, spacing: 4 * zoom) {
                 Image(systemName: "arrow.turn.down.right")
-                    .font(.zoomed(size: 10, weight: .semibold))
+                    .font(.zoomed(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .frame(width: 12 * zoom, alignment: .center)
                 Text(part.name)
                     .font(.zoomed(.subheadline).weight(.semibold))
                     .foregroundStyle(.secondary)
                 TurnDots(cards: cards)
             }
             RowList { ForEach(cards) { OverviewRow(card: $0, detail: nil) } }
+                .padding(.leading, rowIndent)
         }
-        .padding(.leading, 18 * Zoom.shared.scale)
-        .padding(.top, 2)
+        .padding(.top, 2 * space)
     }
 }
 
@@ -373,11 +432,12 @@ private struct OverviewRow: View {
     @State private var showingPlan = false
     var body: some View {
         let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
         let changed = changedTaskIds.contains(card.id)
         let openingSession = card.session.map { model.isSending($0.open, on: .task(card.id)) } ?? false
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8 * space) {
             Image(systemName: card.turn.symbol)
-                .font(.zoomed(.caption))
+                .font(.zoomed(.subheadline))
                 .foregroundStyle(card.turn.tint)
                 .opacity(openingSession ? 0 : 1)
                 .overlay {
@@ -394,7 +454,7 @@ private struct OverviewRow: View {
                 }
                 .help(changed ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
             Text(card.title)
-                .font(.zoomed(.subheadline).weight(.medium))
+                .font(.zoomed(.callout).weight(.medium))
                 .truncationMode(.tail)
                 .layoutPriority(1)
             Spacer(minLength: 8)
@@ -439,8 +499,8 @@ private struct OverviewRow: View {
             }
         }
         .lineLimit(1)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12 * space)
+        .padding(.vertical, 8 * space)
         .background(Color.primary.opacity(hovering ? 0.05 : 0))
         .contentShape(.rect)
         .onTapGesture {
@@ -486,23 +546,25 @@ private struct ShippedSection: View {
     @AppStorage("overview.shipped.folded") private var folded = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        VStack(alignment: .leading, spacing: 10 * space) {
             Button {
                 withAnimation(.snappy(duration: 0.25)) { folded.toggle() }
             } label: {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.zoomed(size: 10, weight: .bold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(folded ? 0 : 90))
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(Color.boardGreen)
-                    Text("Shipped")
-                        .font(.zoomed(.body).weight(.semibold))
+                HStack(alignment: .center, spacing: 8 * zoom) {
+                    OverviewHeader(title: "Shipped", symbol: "checkmark.seal.fill", tint: .boardGreen)
                     Text("\(cards.count)")
                         .font(.zoomed(.caption).weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7 * space)
+                        .padding(.vertical, 2 * space)
+                        .background(Color.primary.opacity(0.07), in: .capsule)
+                    Image(systemName: "chevron.right")
+                        .font(.zoomed(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(folded ? 0 : 90))
                     Spacer(minLength: 8)
                 }
                 .contentShape(.rect)

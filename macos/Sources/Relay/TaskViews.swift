@@ -8,20 +8,32 @@ struct UntrackedStrip: View {
     @AppStorage("tasks.untracked.open") private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        VStack(alignment: .leading, spacing: 6 * space) {
             Button {
                 withAnimation(.snappy(duration: 0.25)) { open.toggle() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(alignment: .center, spacing: 6 * zoom) {
                     Image(systemName: "chevron.right")
-                        .font(.zoomed(size: 9, weight: .bold))
+                        .font(.zoomed(size: 8, weight: .bold))
+                        .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 10 * zoom, alignment: .center)
                     Image(systemName: "questionmark.circle")
+                        .font(.zoomed(.subheadline))
                     Text("\(sessions.count) open session\(sessions.count == 1 ? "" : "s") not tracked as a task")
+                        .font(.zoomed(.subheadline).weight(.medium))
                     Spacer(minLength: 0)
                 }
-                .font(.zoomed(.callout).weight(.medium))
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 10 * space)
+                .padding(.vertical, 6 * space)
+                .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -584,7 +596,7 @@ struct RowList<Rows: View>: View {
         VStack(spacing: 0) {
             Group(subviews: rows) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
-                    if index > 0 { Divider().padding(.horizontal, 12) }
+                    if index > 0 { Divider().padding(.horizontal, 12 * Zoom.shared.spacingScale) }
                     subview
                 }
             }
@@ -608,11 +620,14 @@ private struct UntrackedRow: View {
     @State private var hovering = false
 
     var body: some View {
+        let space = Zoom.shared.spacingScale
         let target = ActionTarget.session(session.sessionFile)
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "terminal").foregroundStyle(.secondary)
+        HStack(alignment: .center, spacing: 8 * space) {
+            Image(systemName: "terminal")
+                .font(.zoomed(.subheadline))
+                .foregroundStyle(.secondary)
             Text(session.title)
-                .font(.zoomed(.subheadline).weight(.medium))
+                .font(.zoomed(.callout).weight(.medium))
                 .truncationMode(.tail)
             if let folder = session.folder {
                 Text(folder).font(.zoomed(.caption)).foregroundStyle(.tertiary).truncationMode(.head)
@@ -633,8 +648,8 @@ private struct UntrackedRow: View {
             CardMenu { menuItems(target) }
         }
         .lineLimit(1)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12 * space)
+        .padding(.vertical, 8 * space)
         .background(Color.primary.opacity(hovering ? 0.05 : 0))
         .contentShape(.rect)
         .onTapGesture { model.request(session.open, on: target) }
@@ -661,10 +676,12 @@ struct DoneRow: View {
     @State private var showingDetails = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        HStack(alignment: .center, spacing: 8 * space) {
             Image(systemName: "checkmark").font(.zoomed(size: 9, weight: .bold)).foregroundStyle(Color.boardGreen.opacity(0.7))
-            Text(card.ref).font(.zoomed(.caption)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-            Text(card.title).font(.zoomed(.subheadline).weight(.medium)).truncationMode(.tail).help(card.title)
+            Text(card.ref).font(.zoomed(.caption)).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 30 * zoom, alignment: .leading).fixedSize()
+            Text(card.title).font(.zoomed(.callout).weight(.medium)).truncationMode(.tail).help(card.title)
             Spacer(minLength: 8)
             if let ago = card.turn.reason {
                 Text(ago).font(.zoomed(.caption)).foregroundStyle(.tertiary).fixedSize().help("Shipped \(ago)")
@@ -672,8 +689,8 @@ struct DoneRow: View {
             CardMenu { TaskMenuItems(card: card) }
         }
         .lineLimit(1)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12 * space)
+        .padding(.vertical, 8 * space)
         .background(Color.primary.opacity(hovering ? 0.05 : 0))
         .contentShape(.rect)
         .onTapGesture { showingDetails = true }

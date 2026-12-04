@@ -13,6 +13,10 @@ final class Zoom {
         didSet { UserDefaults.standard.set(scale, forKey: Self.key) }
     }
 
+    /// Damped scale for layout spacing and padding: grows gently with text zoom so
+    /// sections and rows keep breathing room at high zoom without wasting space.
+    var spacingScale: CGFloat { 1 + (scale - 1) * 0.55 }
+
     private init() {
         let saved = UserDefaults.standard.double(forKey: Self.key)
         scale = Self.steps.contains(saved) ? saved : 1
