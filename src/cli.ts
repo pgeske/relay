@@ -19,7 +19,7 @@ import {
   tmuxBinary,
   writeConfig,
 } from "./tmux.ts";
-import { installLatestRelease, refreshUpdateNotice } from "./update.ts";
+import { installLatestRelease, needsBoardAppMigration, refreshUpdateNotice } from "./update.ts";
 import { VERSION } from "./version.ts";
 import { isVoiceEnabled, setVoiceEnabled } from "./voice.ts";
 
@@ -27,7 +27,7 @@ const HELP = `relay ${VERSION}: an agent multiplexer for omp, with an iPhone com
 
 Usage:
   relay                    Open relay (creates the session on first run)
-  relay board              Open the board app: your tasks and PRs (relay board --help)
+  relay board              Open the Relay app: your tasks and PRs (relay board --help)
   relay task               Your tasks, which agents keep current (relay task --help)
   relay pair [address]     Show a QR code that adds this computer to the Relay iPhone app
   relay server             Run the phone server in the foreground
@@ -90,11 +90,15 @@ async function update(): Promise<void> {
     console.log("Already up to date.");
     return;
   }
-  console.log(`Installed relay ${installed.version}${installed.boardApp ? ` and the ${BOARD_APP_NAME} app` : ""}.`);
-  // The new binary carries the new tmux config; let it apply that to the running session.
-  spawnSync(process.execPath, ["reload"], { stdio: "inherit" });
+  if (installed.binaryUpdated) {
+    console.log(`Installed relay ${installed.version}${installed.boardApp ? ` and the ${BOARD_APP_NAME} app` : ""}.`);
+    // The new binary carries the new tmux config; let it apply that to the running session.
+    spawnSync(process.execPath, ["reload"], { stdio: "inherit" });
+  } else if (installed.boardApp) {
+    console.log(`Installed the ${BOARD_APP_NAME} app (${installed.version}).`);
+  }
   await setGlobalOption("@relay_update", null);
-  if (isServiceInstalled()) {
+  if (installed.binaryUpdated && isServiceInstalled()) {
     restartService();
     console.log("Restarted the phone server.");
   }
@@ -165,6 +169,9 @@ async function main(args: string[]): Promise<number | null> {
       writeConfig();
       installSkill();
       await reloadConfig();
+      if (needsBoardAppMigration()) {
+        console.log(`Note: Relay Board was renamed to ${BOARD_APP_NAME}. Run 'relay update' once more to install ${BOARD_APP_NAME}.app.`);
+      }
       return 0;
     case "version":
     case "--version":

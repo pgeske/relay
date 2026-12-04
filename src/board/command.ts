@@ -316,7 +316,7 @@ async function claim(args: string[]): Promise<void> {
 }
 
 /**
- * Opens the Relay Board app. `--env` hands it this relay's port and config directory (where the
+ * Opens the Relay app. `--env` hands it this relay's port and config directory (where the
  * token it authenticates with lives); an app that's already running keeps the ones it has.
  */
 function openApp(): void {

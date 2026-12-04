@@ -1,16 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Relay Board: where each of your pull requests is, from draft to merged, read from relay's
-/// server. Its buttons hand each step to the omp session in charge of the PR.
+/// Relay: your tasks and pull requests, read from relay's server.
+/// Its buttons hand each step to the omp session in charge of the task or PR.
 @main
-struct RelayBoardApp: App {
+struct RelayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = BoardModel()
     private let zoom = Zoom.shared
 
     var body: some Scene {
-        Window("Relay Board", id: "board") {
+        Window("Relay", id: "board") {
             BoardWindow()
                 .environment(model)
                 .frame(minWidth: 520, minHeight: 520)

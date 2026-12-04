@@ -67,7 +67,7 @@ function startPrompt(task: Task): string {
   // A task made on the board is named from its details, so they carry the whole request.
   const request = task.details ? `\n\n${task.details}\n\n` : `: ${task.title}\n\n`;
   return (
-    `I started ${taskRef(task.id)} from the relay board${request}` +
+    `I started ${taskRef(task.id)} from Relay${request}` +
     `This session is on it already. Follow the Tasks section of the relay skill: relay keeps the card's stage and status current on its own, ` +
     `and ${WAIT_ASK} ` +
     `${prReviewAsk()}` +
@@ -76,7 +76,7 @@ function startPrompt(task: Task): string {
 }
 
 function approvePrompt(task: Task): string {
-  return `I approved your plan for ${taskRef(task.id)} on the relay board. Go ahead and carry it out; ${WAIT_ASK} ${prReviewAsk()}${FINISH_ASK}`;
+  return `I approved your plan for ${taskRef(task.id)} in Relay. Go ahead and carry it out; ${WAIT_ASK} ${prReviewAsk()}${FINISH_ASK}`;
 }
 
 /**
@@ -85,7 +85,7 @@ function approvePrompt(task: Task): string {
  */
 function refreshPrompt(task: Task): string {
   return (
-    `I pressed Refresh on ${taskRef(task.id)} on the relay board: its card may be out of date. Things may have changed outside this session since you last reported: ` +
+    `I pressed Refresh on ${taskRef(task.id)} in Relay: its card may be out of date. Things may have changed outside this session since you last reported: ` +
     `I may have sent a Slack message you drafted or done something else you asked of me, and CI, reviewers, or other teams may have moved. ` +
     `Check where the task stands now by looking things up, not from memory, then bring the card up to date as the relay skill's Tasks section says: ` +
     `\`relay task update --status "<where it stands>"\`, with \`--blocked-on me\`, \`--blocked-on others\` (people you can bump), or \`--blocked-on hold\` (unmovable: freeze, date, other tasks, CI, bake) while it still waits, or \`relay task done --summary -\` if it's finished. ` +
@@ -96,7 +96,7 @@ function refreshPrompt(task: Task): string {
 function bumpPrompt(task: Task): string {
   const waiting = task.blockedReason ? ` (${task.blockedReason})` : "";
   return (
-    `I pressed Bump on ${taskRef(task.id)} on the relay board: it has been waiting on others for over 24 hours${waiting}. ` +
+    `I pressed Bump on ${taskRef(task.id)} in Relay: it has been waiting on others for over 24 hours${waiting}. ` +
     `First check whether the people or pull requests it waits on have responded or moved (check Slack, GitHub, or wherever we're waiting). ` +
     `If they responded and that unblocks you to carry on with work I already gave you the go-ahead for, carry on and update the card. ` +
     `If we are still waiting on them, draft a short, polite bump in the right Slack thread or channel using the Slack draft tool (never send or schedule a message — only draft it for me to send), ` +
@@ -106,7 +106,7 @@ function bumpPrompt(task: Task): string {
 }
 
 const TRACK_PROMPT =
-  "I pressed Track on the relay board for this session. If it's working on a task (anything we'd keep going at until it's done), register it: " +
+  "I pressed Track in Relay for this session. If it's working on a task (anything we'd keep going at until it's done), register it: " +
   '`relay task new "<short title>" --stage <stage> --status "<where it stands>"`, adding `--skip-plan` when I already gave you the go-ahead or there\'s nothing to plan. ' +
   "From then on, report as the relay skill's Tasks section says. If this session isn't working on a task, just tell me so.";
 

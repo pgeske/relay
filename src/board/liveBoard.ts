@@ -15,7 +15,7 @@ import { assembleTasks } from "./taskCommand.ts";
 import { boardView, type BoardView } from "./view.ts";
 
 /**
- * Keeps Relay Board windows live without waiting on GitHub.
+ * Keeps Relay windows live without waiting on GitHub.
  *
  * Local state (which relay tabs are working or idle, and everything in board.db) takes a few tens
  * of milliseconds to read, while GitHub GraphQL searches take seconds. Separating them lets the

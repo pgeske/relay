@@ -2,9 +2,9 @@
 import PackageDescription
 
 let package = Package(
-    name: "RelayBoard",
+    name: "Relay",
     platforms: [.macOS(.v26)],
     targets: [
-        .executableTarget(name: "RelayBoard", path: "Sources/RelayBoard"),
+        .executableTarget(name: "Relay", path: "Sources/Relay"),
     ]
 )

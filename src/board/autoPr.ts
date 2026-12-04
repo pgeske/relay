@@ -426,7 +426,7 @@ export async function checkBoardAutoPr(prs: PullRequest[]): Promise<void> {
 
 /**
  * Background PR monitor: catches CI failures and human review feedback for live sessions even when
- * no Relay Board window is open. Skips polling when liveBoard already refreshed GitHub recently.
+ * no Relay window is open. Skips polling when liveBoard already refreshed GitHub recently.
  */
 export function startAutoPrMonitor(): void {
   let running = false;

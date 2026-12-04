@@ -370,18 +370,22 @@ private struct OverviewRow: View {
     @State private var showingDetails = false
     @State private var showingPlan = false
     var body: some View {
+        let zoom = Zoom.shared.scale
+        let changed = changedTaskIds.contains(card.id)
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: card.turn.symbol)
                 .font(.zoomed(.caption))
                 .foregroundStyle(card.turn.tint)
-                .frame(width: 16 * Zoom.shared.scale)
-                // A dot for what moved since you last looked.
+                .frame(width: 16 * zoom)
+                // Keep the changed-task dot inside the row's layout bounds so high zoom levels
+                // don't push it past the rounded clip edge, while keeping icons aligned across rows.
+                .padding(.leading, changedTaskIds.isEmpty ? 0 : 7 * zoom)
                 .overlay(alignment: .leading) {
-                    if changedTaskIds.contains(card.id) {
-                        Circle().fill(Color.boardBlue).frame(width: 5 * Zoom.shared.scale).offset(x: -7 * Zoom.shared.scale)
+                    if changed {
+                        Circle().fill(Color.boardBlue).frame(width: 5 * zoom, height: 5 * zoom)
                     }
                 }
-                .help(changedTaskIds.contains(card.id) ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
+                .help(changed ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
             Text(card.title)
                 .font(.zoomed(.subheadline).weight(.medium))
                 .truncationMode(.tail)
@@ -398,7 +402,7 @@ private struct OverviewRow: View {
                 }
             }
             .font(.zoomed(.caption))
-            .frame(maxWidth: 380 * Zoom.shared.scale, alignment: .trailing)
+            .frame(maxWidth: 380 * zoom, alignment: .trailing)
             if let running = card.running {
                 Text(running).font(.zoomed(.caption)).foregroundStyle(Color.boardPurple).fixedSize()
             } else if let step = card.steps.first {
