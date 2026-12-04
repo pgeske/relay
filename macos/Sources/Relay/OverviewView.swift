@@ -357,7 +357,8 @@ private struct TurnDots: View {
 }
 
 /// A task on one line: whose move it is, its title, where it stands in a few words, and its step
-/// forward when it has one. Clicking it shows its details.
+/// forward when it has one. Clicking it jumps straight into its terminal session (or shows details
+/// if it has no session yet); the quiet info button opens its full details.
 private struct OverviewRow: View {
     let card: TaskCard
     /// Said before where it stands, like what changed since you last looked.
@@ -386,10 +387,23 @@ private struct OverviewRow: View {
                     }
                 }
                 .help(changed ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
-            Text(card.title)
-                .font(.zoomed(.subheadline).weight(.medium))
-                .truncationMode(.tail)
-                .layoutPriority(1)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(card.title)
+                    .font(.zoomed(.subheadline).weight(.medium))
+                    .truncationMode(.tail)
+                if let session = card.session {
+                    if model.isSending(session.open, on: .task(card.id)) {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "terminal")
+                            .font(.zoomed(.caption))
+                            .foregroundStyle(.secondary)
+                            .opacity(hovering ? 0.8 : 0)
+                            .animation(.easeOut(duration: 0.12), value: hovering)
+                    }
+                }
+            }
+            .layoutPriority(1)
             Spacer(minLength: 8)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 statusText
@@ -426,21 +440,34 @@ private struct OverviewRow: View {
                     .help(step.hint)
                 }
             }
-            if let session = card.session {
-                TerminalButton(card: card, session: session)
+            HStack(spacing: 2) {
+                DetailsButton(card: card, rowHovering: hovering, showingDetails: $showingDetails)
+                CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
             }
-            CardMenu { TaskMenuItems(card: card) }
         }
         .lineLimit(1)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color.primary.opacity(hovering ? 0.05 : 0))
         .contentShape(.rect)
-        .onTapGesture { showingDetails = true }
-        .popover(isPresented: $showingDetails, arrowEdge: .trailing) { TaskDetailsPopover(card: card, isPresented: $showingDetails) }
-        .contextMenu { TaskMenuItems(card: card) }
+        .onTapGesture {
+            if let session = card.session {
+                model.request(session.open, on: .task(card.id))
+            } else {
+                showingDetails = true
+            }
+        }
+        .contextMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
         .onHover { hovering = $0 }
-        .help("Show \(card.ref)'s details and history")
+        .pointerStyle(card.session != nil ? .link : nil)
+        .help(rowTooltip)
+    }
+
+    private var rowTooltip: String {
+        if let session = card.session {
+            return "\(session.open.label): \(session.title) — \(session.open.hint)"
+        }
+        return "Show \(card.ref)'s details and history"
     }
 
     private var statusText: Text {
