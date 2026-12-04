@@ -513,14 +513,6 @@ private struct OverviewRow: View {
         .contextMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
         .onHover { hovering = $0 }
         .pointerStyle(card.session != nil ? .link : nil)
-        .help(rowTooltip)
-    }
-
-    private var rowTooltip: String {
-        if let session = card.session {
-            return "\(session.open.label): \(session.title) — \(session.open.hint)"
-        }
-        return "Show \(card.ref)'s details and history"
     }
 
     private var statusText: Text {
