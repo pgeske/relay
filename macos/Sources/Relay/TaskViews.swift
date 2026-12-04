@@ -379,52 +379,35 @@ private struct TaskSessionLine: View {
     }
 }
 
-/// Compact one-click button on a task row to jump straight into its terminal session.
-struct TerminalButton: View {
+/// Quiet borderless info button beside "…" to open a task's full details popover.
+struct DetailsButton: View {
     let card: TaskCard
-    let session: TaskSession
+    let rowHovering: Bool
+    @Binding var showingDetails: Bool
 
-    @Environment(BoardModel.self) private var model
     @State private var hovering = false
 
     var body: some View {
         let scale = Zoom.shared.scale
-        let sending = model.isSending(session.open, on: .task(card.id))
-        Button {
-            model.request(session.open, on: .task(card.id))
-        } label: {
-            Group {
-                if sending {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "terminal")
-                        .font(.zoomed(size: 11, weight: .semibold))
-                        .foregroundStyle(foreground)
-                }
-            }
-            .frame(width: 26 * scale, height: 20 * scale)
-            .background(Color.primary.opacity(hovering ? 0.12 : 0.05), in: .rect(cornerRadius: 6 * scale))
-            .contentShape(.rect)
+        Button { showingDetails = true } label: {
+            Image(systemName: "info.circle")
+                .font(.zoomed(size: 12, weight: .regular))
+                .foregroundStyle(hovering ? AnyShapeStyle(.primary) : rowHovering ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                .frame(width: 24 * scale, height: 20 * scale)
+                .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6 * scale))
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .fixedSize()
         .padding(.vertical, -5 * scale)
-        .disabled(sending)
         .onHover { hovering = $0 }
-        .pointerStyle(.link)
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(tooltip)
-        .accessibilityLabel(session.open.label)
-    }
-
-    private var foreground: AnyShapeStyle {
-        if hovering { return AnyShapeStyle(.primary) }
-        return session.state == .closed ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary)
-    }
-
-    private var tooltip: String {
-        let state = session.state == .working ? " (working)" : session.state == .closed ? " (closed)" : ""
-        return "\(session.open.label): \(session.title)\(state) — \(session.open.hint)"
+        .animation(.easeOut(duration: 0.12), value: rowHovering)
+        .help("Show \(card.ref)'s details and history")
+        .accessibilityLabel("Show details")
+        .popover(isPresented: $showingDetails, arrowEdge: .trailing) {
+            TaskDetailsPopover(card: card, isPresented: $showingDetails)
+        }
     }
 }
 
@@ -452,12 +435,16 @@ struct TaskStepSlot: View {
 /// A task's actions, in its "…" menu and its right-click menu alike.
 struct TaskMenuItems: View {
     let card: TaskCard
+    var onShowDetails: (() -> Void)? = nil
 
     @Environment(BoardModel.self) private var model
 
     var body: some View {
         if let session = card.session {
             Button(session.open.label, systemImage: "terminal") { model.request(session.open, on: .task(card.id)) }
+        }
+        if let onShowDetails {
+            Button("Show Details", systemImage: "info.circle", action: onShowDetails)
         }
         ForEach(card.steps.filter { $0.action != "open" }, id: \.self) { step in
             Button(step.confirm == nil ? step.label : "\(step.label)…", systemImage: step.symbol) { model.request(step, on: .task(card.id)) }
@@ -681,9 +668,6 @@ struct DoneRow: View {
             Spacer(minLength: 8)
             if let ago = card.turn.reason {
                 Text(ago).font(.zoomed(.caption)).foregroundStyle(.tertiary).fixedSize().help("Shipped \(ago)")
-            }
-            if let session = card.session {
-                TerminalButton(card: card, session: session)
             }
             CardMenu { TaskMenuItems(card: card) }
         }
