@@ -1,9 +1,11 @@
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ensureSession, listOmpPanes, listTmuxSessions, type Pane } from "../tmux.ts";
 import { resolveSessionFile, type ResolveOptions } from "./sessionFile.ts";
 import { readModelState } from "./modelState.ts";
+import { parseJsonEntry } from "./messages.ts";
 
 /** "asking": omp is waiting on the user to answer a question or pick a choice (its title's `!`). */
 export type SessionStatus = "working" | "idle" | "asking";
@@ -66,6 +68,68 @@ function splitPaneTitle(raw: string): { title: string; status: SessionStatus } {
   if (isWorkingMarker(token)) return { status: "working", title: after };
   // Anything without an explicit working marker is idle; never guess working.
   return { status: "idle", title: rest };
+}
+
+/**
+ * A relay tab's title and status, with the status checked against its session log. omp keeps its
+ * working spinner after the agent's turn ends while a background job it started still runs
+ * ("Waiting for background job"), though the agent has said its piece and waits on you; that counts as idle.
+ */
+export function readPaneState(pane: Pane, sessionFile: string): { title: string; status: SessionStatus } {
+  const state = parsePaneTitle(pane.title, pane.cwd);
+  return state.status === "working" && turnFinished(sessionFile) ? { ...state, status: "idle" } : state;
+}
+
+/** How far back `turnFinished` reads, in chunks of `TAIL_CHUNK_BYTES`; a longer final answer counts as unfinished. */
+const TAIL_MAX_BYTES = 4 * 1024 * 1024;
+const TAIL_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * Whether the agent's turn is over: the newest message in its log is an answer it finished (or you
+ * stopped), not a tool call, a tool's result, or a message it hasn't answered yet. Bookkeeping
+ * omp writes after a turn (usage, titles) doesn't count.
+ */
+export function turnFinished(sessionFile: string): boolean {
+  const entry = lastMessageEntry(sessionFile);
+  const message = entry?.type === "message" ? (entry.message as { role?: unknown; stopReason?: unknown } | undefined) : undefined;
+  return message?.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "aborted");
+}
+
+/** The newest `message` or `custom_message` entry (what the agent answers next), reading the log backwards. */
+function lastMessageEntry(sessionFile: string): Record<string, unknown> | null {
+  let fd: number;
+  try {
+    fd = openSync(sessionFile, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    // The start of the line cut off at the right end of the chunk last read.
+    let carry = Buffer.alloc(0);
+    for (let position = size; position > 0 && size - position < TAIL_MAX_BYTES; ) {
+      const start = Math.max(0, position - TAIL_CHUNK_BYTES);
+      const chunk = Buffer.allocUnsafe(position - start);
+      readSync(fd, chunk, 0, chunk.length, start);
+      const text = Buffer.concat([chunk, carry]);
+      // Only the file's first line starts at a chunk's start; elsewhere the text before the first newline is a line's tail.
+      const firstNewline = start === 0 ? -1 : text.indexOf(0x0a);
+      position = start;
+      if (start > 0 && firstNewline === -1) {
+        carry = text;
+        continue;
+      }
+      carry = text.subarray(0, firstNewline + 1);
+      const lines = text.subarray(firstNewline + 1).toString("utf8").split("\n");
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const entry = parseJsonEntry(lines[index]!);
+        if (entry?.type === "message" || entry?.type === "custom_message") return entry;
+      }
+    }
+    return null;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export async function toSession(pane: Pane, options: ResolveOptions = {}): Promise<Session> {

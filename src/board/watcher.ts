@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { readMessagePage, type Message } from "../server/messages.ts";
-import { parsePaneTitle, type SessionStatus } from "../server/sessions.ts";
+import { readPaneState, type SessionStatus } from "../server/sessions.ts";
 import { fileSize } from "../server/sessionFile.ts";
 import { askModel } from "./askModel.ts";
 import {
@@ -379,7 +379,7 @@ export function startWatcher(): void {
     for (const file of tracks.keys()) if (!live.has(file)) tracks.delete(file);
     for (const [file, pane] of live) {
       const prev = tracks.get(file);
-      const status = parsePaneTitle(pane.title, pane.cwd).status;
+      const status = readPaneState(pane, file).status;
       const track = observe(prev, status, await fileSize(file), now);
       tracks.set(file, track);
       if (prev?.status !== "working" && status === "working") {
