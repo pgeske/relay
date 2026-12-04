@@ -98,6 +98,18 @@ When you take over a PR that another session opened, and will keep working on it
 relay board claim <pr-url>
 ```
 
+## Proactive PR review and follow-up
+
+Don't stop and wait for the user to click **Review** after opening a ready-for-review (non-draft) PR or pushing substantive changes to one:
+
+1. Run a reviewer agent on the PR (`reviewer`, plus `security-reviewer` when touching auth, permissions, secrets, or external inputs).
+2. Record the result with `relay board review <pr-url> --passed` or `--findings <n> --summary -`.
+3. If there are actionable findings, automatically fix them with new commits (following the repo's commit conventions — signed if required; never force-push or amend shared history), run focused checks, push, and re-run the reviewer until it passes (`--passed`, up to 3 rounds). Only stop and ask the user if a finding genuinely requires a product or design decision.
+4. Check CI on the head commit (`gh pr checks`). Retry flaky or infrastructure failures; fix real failures with a new commit, push, re-review if code changed, and record `relay board ci-fix <pr-url> --fixed|--not-fixed --summary -`.
+5. Update this session's relay task before stopping (`--blocked-on others` once ready for human reviewers, `--blocked-on hold` while waiting on CI or a freeze, or `--blocked-on me` only when the user must act).
+
+If a session stops with an open non-draft PR that still needs a passing agent review, has failing CI, or receives new human reviewer feedback, relay's background server automatically kicks off the follow-up in that session (configurable via `autoPr` in `~/.config/relay/board.json`).
+
 ## Recording a reviewer-agent result
 
 GitHub can't tell whether a reviewer agent looked at a PR, so record it. Do this **every time** a reviewer agent finishes reviewing a PR, after reading its findings. Pass the reviewer's write-up on stdin so the user can read it from the board:

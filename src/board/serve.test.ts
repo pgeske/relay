@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IncomingMessage } from "node:http";
 import { approvalState } from "./lanes.ts";
-import { askApprovalPrompt, bumpPrompt, isLocalRequest, runBoardAction } from "./serve.ts";
+import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, reviewPrompt, runBoardAction } from "./serve.ts";
 import type { ApprovalAsk } from "./store.ts";
 
 function request(remoteAddress: string, host: string): IncomingMessage {
@@ -95,5 +95,40 @@ describe("the Slack steps' prompts", () => {
     expect(prompt).toContain(`\`relay board approval ${url} --bumped --for cache-team --slack <permalink>\``);
     // A drafted ask isn't marked.
     expect(bumpPrompt(url, { approval: approvalState({ waitingOn: ["cache-team"], approvedBy: [], approvedFor: [] }, [ask("cache-team", "#cc")]), approvedBy: [] })).not.toContain("found already sent");
+  });
+});
+
+describe("proactive review, fix-ci, and feedback prompts", () => {
+  const url = "https://github.com/acme/api/pull/7";
+
+  test("reviewPrompt instructs the agent to auto-fix actionable findings, re-review, and check CI", () => {
+    const manual = reviewPrompt(url);
+    expect(manual).toContain(`Run a reviewer agent on ${url}`);
+    expect(manual).toContain("automatically fix them with new commits");
+    expect(manual).toContain("never force-push or amend shared history");
+    expect(manual).toContain(`relay board review ${url} --passed`);
+    expect(manual).not.toContain("ask before changing any code");
+
+    const auto = reviewPrompt(url, { auto: true });
+    expect(auto).toContain("Relay automatically started an agent review");
+    expect(auto).toContain(`Run a reviewer agent on ${url}`);
+
+    const followUp = reviewPrompt(url, { auto: true, existingFindings: 2 });
+    expect(followUp).toContain("reported 2 actionable findings on the current commit");
+    expect(followUp).toContain("Address the actionable findings with new commits");
+
+    const noCi = reviewPrompt(url, { auto: true, fixCi: false });
+    expect(noCi).not.toContain("relay board ci-fix");
+  });
+
+  test("fixCiPrompt and addressFeedbackPrompt support auto triggers and re-review after code changes", () => {
+    const ci = fixCiPrompt(url, { auto: true });
+    expect(ci).toContain("Relay automatically started a CI fix");
+    expect(ci).toContain("run a reviewer agent on the updated commit");
+
+    const fb = addressFeedbackPrompt(url, { feedback: [] }, { auto: true });
+    expect(fb).toContain("Relay automatically started addressing reviewer feedback");
+    expect(fb).toContain("don't post anything on GitHub");
+    expect(fb).toContain("run a reviewer agent on the updated commit");
   });
 });

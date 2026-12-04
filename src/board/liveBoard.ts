@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { parsePaneTitle } from "../server/sessions.ts";
 import type { Pane } from "../tmux.ts";
+import { checkBoardAutoPr } from "./autoPr.ts";
 import { onBoardChanged, wakeWorkstreams, type BoardChange } from "./boardEvents.ts";
 import { assembleBoard, liveSessions } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
@@ -333,6 +334,7 @@ export const boardHub = createBoardHub({
     ]);
     // Comments that may ask for a change get read in the background; when judged, feedback.ts notifies the hub.
     judgeComments(data.mine.filter((pr) => pr.state === "OPEN" && !pr.isDraft));
+    void checkBoardAutoPr(data.mine).catch((error: unknown) => console.error("auto-pr: board refresh check failed", error));
     return data;
   },
   listLive: liveSessions,

@@ -53,7 +53,7 @@ const LANES: { id: Lane; title: string; hint: string; hot: boolean }[] = [
  * lane: the red CI row itself asks for it.
  */
 const STEPS: Record<AgentAction, { button?: string; does: string; running: string; stalled: string }> = {
-  review: { button: "Review", does: "review this PR", running: "Agent reviewing…", stalled: "Review stopped without a result" },
+  review: { button: "Review", does: "review this PR and fix any findings", running: "Agent reviewing…", stalled: "Review stopped without a result" },
   merge: { button: "Merge", does: "merge this PR", running: "Agent merging…", stalled: "Merge stopped without a result" },
   "fix-ci": { does: "fix this PR's failing CI", running: "Agent fixing CI…", stalled: "CI fix stopped without a result" },
   "address-feedback": {
@@ -85,7 +85,7 @@ interface StepTarget {
   approval: ApprovalState | null;
 }
 
-/** What a control that changes something asks first. Review only starts a reviewer, which asks before changing code. */
+/** What a control that changes something asks first. Review starts right away without an extra dialog. */
 const CONFIRMS: Partial<Record<BoardAction, (target: StepTarget) => Confirm>> = {
   close: ({ ref }) => ({ title: `Close ${ref}?`, message: "This closes the pull request on GitHub. Its branch stays.", button: "Close PR", destructive: true }),
   merge: ({ ref }) => ({

@@ -17,6 +17,7 @@ import {
   type Moment,
   type RecordableStep,
 } from "./autoStatus.ts";
+import { checkSessionAutoPr } from "./autoPr.ts";
 import { notifyBoardChanged } from "./boardEvents.ts";
 import { liveSessions, sourceFor } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
@@ -310,19 +311,28 @@ export function recordRecoveredReview(store: Database, run: FinishedReviewerRun,
 }
 
 async function check(sessionFile: string, moment: Moment): Promise<void> {
-  const { autoStatus } = loadBoardConfig();
-  if (!autoStatus.enabled) return;
+  const { autoStatus, autoPr } = loadBoardConfig();
+  if (!autoStatus.enabled && !(moment === "stopped" && autoPr.enabled)) return;
   const sizeRead = await fileSize(sessionFile);
   // The model reads text only, so images need no URL.
   const { messages } = await readMessagePage(sessionFile, () => "", { limit: MESSAGES_READ });
   if (messages.length === 0) return;
   // A working agent's log grows all the time, and what it waits on isn't decided then anyway.
   const stillCurrent = async () => moment === "working" || (await fileSize(sessionFile)) === sizeRead;
-  await checkTask(sessionFile, moment, messages, autoStatus.model, stillCurrent);
-  if (moment !== "stopped") return;
-  await recordForgottenSteps(sessionFile, messages, autoStatus.model, stillCurrent);
-  // After the board's own requests, so a review it asked for is recorded as that.
-  await recordUnrecordedReviews(sessionFile, autoStatus.model);
+  if (moment === "working") {
+    if (autoStatus.enabled) await checkTask(sessionFile, moment, messages, autoStatus.model, stillCurrent);
+    return;
+  }
+  if (autoStatus.enabled) {
+    await recordForgottenSteps(sessionFile, messages, autoStatus.model, stillCurrent);
+    // After the board's own requests, so a review it asked for is recorded as that.
+    await recordUnrecordedReviews(sessionFile, autoStatus.model);
+  }
+  // Proactively review / fix CI / address feedback on PRs this session owns before marking it idle/waiting.
+  const triggered = autoPr.enabled ? await checkSessionAutoPr(sessionFile, { stillCurrent }) : false;
+  if (!triggered && autoStatus.enabled) {
+    await checkTask(sessionFile, moment, messages, autoStatus.model, stillCurrent);
+  }
 }
 
 /**

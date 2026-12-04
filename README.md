@@ -96,6 +96,7 @@ Every button hands the work to the agent session that opened the PR, so its whol
 
 The PR board keeps itself current like the task board does:
 
+- **Proactive reviews, CI fixes, and feedback follow-up.** When an agent opens or updates a non-draft PR, relay automatically kicks off a reviewer agent, fixes actionable findings and re-reviews until it passes, fixes failing CI, and addresses new human reviewer feedback (pushing fixes and drafting replies for you to post) — so you can fire and forget. Configure or turn off individual steps under `autoPr` in `~/.config/relay/board.json`.
 - **Feedback shows up on its own.** A card lists each open request for changes, review thread, and comment that asks for something, linking to it. Relay's small model reads plain comments once each, so a "LGTM" doesn't count. Bots and your own comments never do. Push a fix or reply, and the PR goes back to Human review.
 - **Reviews count even when you didn't press Review.** If an agent runs a reviewer on its PR on its own and forgets to record it, relay spots the reviewer's report when the session stops and records it for the board.
 

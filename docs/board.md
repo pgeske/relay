@@ -70,7 +70,8 @@ The board reads GitHub through the [`gh`](https://cli.github.com) CLI. Settings 
   "frozenBranchesCommand": "~/.config/relay/frozen-branches.sh",
   "reviewTeams": ["my-org/my-team"],
   "mergedDays": 7,
-  "autoStatus": { "enabled": true, "model": "@smol" }
+  "autoStatus": { "enabled": true, "model": "@smol" },
+  "autoPr": { "enabled": true, "review": true, "fixCi": true, "addressFeedback": true, "maxAttempts": 3 }
 }
 ```
 
@@ -82,3 +83,4 @@ The board reads GitHub through the [`gh`](https://cli.github.com) CLI. Settings 
 | `reviewTeams` | Teams whose review requests count as waiting on you. Default: every team you are on, which can include busy admin teams. |
 | `mergedDays` | How far back the Merged section goes. Default 7. |
 | `autoStatus` | Relay filling in task cards (and forgotten Review and Fix CI results) when agents don't report. `enabled` turns it on or off (default on); `model` is the omp model it asks, a `provider/id` with an optional `:level` or a role alias (default `@smol`, omp's fast role). New tasks from the board get their titles from the same model, even with `enabled` off. |
+| `autoPr` | Proactive PR follow-up on live idle sessions. `enabled` turns all automatic triggers on or off (default on); `review` runs a reviewer agent and fixes actionable findings on non-draft PRs; `fixCi` fixes failing CI; `addressFeedback` addresses human reviewer feedback (pushing fixes, drafting replies only); `maxAttempts` caps automatic triggers per action per PR in a 2-hour rolling window (default 3). |

@@ -240,6 +240,16 @@ export function openBoardStore(path = BOARD_DB_PATH): Database {
       db.run("DROP TABLE review_requests");
     })();
   }
+  // Proactive PR actions relay triggered on its own, keyed by (repo, number, action, target_key) so
+  // the same commit or feedback set is never auto-triggered twice, even across server restarts.
+  db.run(`CREATE TABLE IF NOT EXISTS auto_pr_actions (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    target_key TEXT NOT NULL,
+    triggered_at TEXT NOT NULL,
+    PRIMARY KEY (repo, number, action, target_key)
+  )`);
   createTaskTables(db);
   return db;
 }
@@ -465,4 +475,56 @@ export function approvalAsks(db: Database): Map<string, ApprovalAsk[]> {
     asks.set(key, [...(asks.get(key) ?? []), ask]);
   }
   return asks;
+}
+
+/** The PR actions relay can trigger automatically on a PR's idle session. */
+export type AutoPrAction = "review" | "fix-ci" | "address-feedback";
+
+/**
+ * Atomically claims an automatic PR trigger for `(repo, number, action, targetKey)` if it hasn't
+ * been triggered for that target before and hasn't reached `maxAttempts` within `windowMs`.
+ */
+export function tryClaimAutoPrAction(
+  db: Database,
+  claim: { repo: string; number: number; action: AutoPrAction; targetKey: string; triggeredAt: string; maxAttempts: number; windowMs: number },
+): boolean {
+  if (claim.maxAttempts <= 0) return false;
+  return db
+    .transaction(() => {
+      const since = new Date(Date.parse(claim.triggeredAt) - claim.windowMs).toISOString();
+      const existing = db
+        .query<{ c: number }, [string, number, string, string]>("SELECT COUNT(*) AS c FROM auto_pr_actions WHERE repo = ? AND number = ? AND action = ? AND target_key = ?")
+        .get(claim.repo, claim.number, claim.action, claim.targetKey);
+      if ((existing?.c ?? 0) > 0) return false;
+      const recent = db
+        .query<{ c: number }, [string, number, string, string]>("SELECT COUNT(*) AS c FROM auto_pr_actions WHERE repo = ? AND number = ? AND action = ? AND triggered_at >= ?")
+        .get(claim.repo, claim.number, claim.action, since);
+      if ((recent?.c ?? 0) >= claim.maxAttempts) return false;
+      const inserted = db
+        .query("INSERT OR IGNORE INTO auto_pr_actions (repo, number, action, target_key, triggered_at) VALUES (?, ?, ?, ?, ?)")
+        .run(claim.repo, claim.number, claim.action, claim.targetKey, claim.triggeredAt);
+      return inserted.changes > 0;
+    })
+    .immediate();
+}
+
+/** Releases a claimed automatic PR trigger (e.g., if prompting the session failed before sending). */
+export function releaseAutoPrAction(db: Database, repo: string, number: number, action: AutoPrAction, targetKey: string): void {
+  db.query("DELETE FROM auto_pr_actions WHERE repo = ? AND number = ? AND action = ? AND target_key = ?").run(repo, number, action, targetKey);
+}
+
+/** Whether relay has already auto-triggered `action` for this exact `targetKey` on the PR. */
+export function hasAutoPrAction(db: Database, repo: string, number: number, action: AutoPrAction, targetKey: string): boolean {
+  const row = db
+    .query<{ c: number }, [string, number, string, string]>("SELECT COUNT(*) AS c FROM auto_pr_actions WHERE repo = ? AND number = ? AND action = ? AND target_key = ?")
+    .get(repo, number, action, targetKey);
+  return (row?.c ?? 0) > 0;
+}
+
+/** How many times relay auto-triggered `action` on this PR at or after `sinceIso`. */
+export function recentAutoPrActionCount(db: Database, repo: string, number: number, action: AutoPrAction, sinceIso: string): number {
+  const row = db
+    .query<{ c: number }, [string, number, string, string]>("SELECT COUNT(*) AS c FROM auto_pr_actions WHERE repo = ? AND number = ? AND action = ? AND triggered_at >= ?")
+    .get(repo, number, action, sinceIso);
+  return row?.c ?? 0;
 }
