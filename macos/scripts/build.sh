@@ -59,12 +59,35 @@ fi
 
 dest="$HOME/Applications/$name.app"
 legacy_dest="$HOME/Applications/Relay Board.app"
-app_proc='/(Relay|Relay Board)\.app/Contents/MacOS/(Relay|RelayBoard)($| )'
+running_app_count() {
+  osascript -l JavaScript - "$bundle_id" <<'EOF'
+ObjC.import("AppKit");
+function run(argv) {
+  return $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]).count;
+}
+EOF
+}
+quit_running_apps() {
+  osascript -l JavaScript - "$bundle_id" <<'EOF'
+ObjC.import("AppKit");
+function run(argv) {
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
+  for (let i = 0; i < apps.count; i++) apps.objectAtIndex(i).terminate();
+}
+EOF
+}
 running=false
-if pgrep -f "$app_proc" >/dev/null; then
+if [[ "$(running_app_count)" -gt 0 ]]; then
   running=true
-  osascript -e "tell application id \"$bundle_id\" to quit"
-  while pgrep -f "$app_proc" >/dev/null; do sleep 0.2; done
+  quit_running_apps >/dev/null
+  for _ in $(seq 1 50); do
+    [[ "$(running_app_count)" -eq 0 ]] && break
+    sleep 0.2
+  done
+  if [[ "$(running_app_count)" -gt 0 ]]; then
+    echo "build.sh: timed out waiting for $bundle_id to quit" >&2
+    exit 1
+  fi
 fi
 mkdir -p "$HOME/Applications"
 rm -rf "$dest" "$legacy_dest"

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { expectedChecksum, isNewerVersion } from "./update.ts";
+import { expectedChecksum, isNewerVersion, updateNoticeText } from "./update.ts";
 
 test("compares versions numerically, not as text", () => {
   expect(isNewerVersion("0.10.0", "0.9.3")).toBe(true);
@@ -17,4 +17,11 @@ test("a release's checksums name each asset, and a release without the macOS app
   expect(expectedChecksum(checksums, "relay-darwin-arm64")).toBe("aaa");
   expect(expectedChecksum(checksums, "relay-macos.zip")).toBe("bbb");
   expect(expectedChecksum("aaa  relay-darwin-arm64\n", "relay-macos.zip")).toBeUndefined();
+});
+
+test("update notice surfaces newer releases and matching-version app migrations, without downgrading dev builds", () => {
+  expect(updateNoticeText("0.2.51", "0.2.50", false)).toBe("relay 0.2.51 available: run relay update");
+  expect(updateNoticeText("0.2.51", "0.2.51", true)).toBe("Relay app rename pending: run relay update");
+  expect(updateNoticeText("0.2.51", "0.2.51", false)).toBeNull();
+  expect(updateNoticeText("0.2.51", "0.2.52", true)).toBeNull();
 });

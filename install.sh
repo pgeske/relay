@@ -60,21 +60,36 @@ mv "$tmp/$asset" "$INSTALL_DIR/relay"
 echo "Installed relay $tag to $INSTALL_DIR/relay"
 
 # The Relay macOS app (relay board), on macOS 26 and newer, from releases that have it.
-app_asset="relay-macos.zip"
-app="$HOME/Applications/Relay.app"
-legacy_app="$HOME/Applications/Relay Board.app"
-if [ "$os" = "darwin" ] && [ -n "$(checksum "$app_asset")" ]; then
+app_asset=""
+app_bundle=""
+app_label=""
+if [ "$os" = "darwin" ]; then
+  if [ -n "$(checksum "relay-macos.zip")" ]; then
+    app_asset="relay-macos.zip"
+    app_bundle="Relay.app"
+    app_label="Relay"
+  elif [ -n "$(checksum "relay-board-macos.zip")" ]; then
+    app_asset="relay-board-macos.zip"
+    app_bundle="Relay Board.app"
+    app_label="Relay Board"
+  fi
+fi
+if [ -n "$app_asset" ]; then
   if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]; then
+    app="$HOME/Applications/$app_bundle"
     curl -fsSL -o "$tmp/$app_asset" "https://github.com/$REPO/releases/download/$tag/$app_asset"
     verify "$app_asset"
     mkdir -p "$tmp/app" "$HOME/Applications"
     ditto -x -k "$tmp/$app_asset" "$tmp/app"
-    rm -rf "$app" "$legacy_app"
-    mv "$tmp/app/Relay.app" "$app"
+    rm -rf "$app"
+    if [ "$app_bundle" = "Relay.app" ]; then
+      rm -rf "$HOME/Applications/Relay Board.app"
+    fi
+    mv "$tmp/app/$app_bundle" "$app"
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" >/dev/null 2>&1 || true
-    echo "Installed the Relay app to $app"
+    echo "Installed the $app_label app to $app"
   else
-    echo "Note: the Relay app (relay board) needs macOS 26 or newer; skipped it."
+    echo "Note: the $app_label app (relay board) needs macOS 26 or newer; skipped it."
   fi
 fi
 
