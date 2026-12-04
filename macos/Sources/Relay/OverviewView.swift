@@ -434,10 +434,15 @@ private struct OverviewRow: View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
         let changed = changedTaskIds.contains(card.id)
+        let openingSession = card.session.map { model.isSending($0.open, on: .task(card.id)) } ?? false
         HStack(alignment: .center, spacing: 8 * space) {
             Image(systemName: card.turn.symbol)
                 .font(.zoomed(.subheadline))
                 .foregroundStyle(card.turn.tint)
+                .opacity(openingSession ? 0 : 1)
+                .overlay {
+                    if openingSession { ProgressView().controlSize(.mini) }
+                }
                 .frame(width: 16 * zoom)
                 // Keep the changed-task dot inside the row's layout bounds so high zoom levels
                 // don't push it past the rounded clip edge, while keeping icons aligned across rows.
@@ -448,23 +453,10 @@ private struct OverviewRow: View {
                     }
                 }
                 .help(changed ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(card.title)
-                    .font(.zoomed(.callout).weight(.medium))
-                    .truncationMode(.tail)
-                if let session = card.session {
-                    let sending = model.isSending(session.open, on: .task(card.id))
-                    Image(systemName: "terminal")
-                        .font(.zoomed(.caption))
-                        .foregroundStyle(.secondary)
-                        .opacity(sending ? 0 : hovering ? 0.8 : 0)
-                        .animation(.easeOut(duration: 0.12), value: hovering)
-                        .overlay {
-                            if sending { ProgressView().controlSize(.mini) }
-                        }
-                }
-            }
-            .layoutPriority(1)
+            Text(card.title)
+                .font(.zoomed(.callout).weight(.medium))
+                .truncationMode(.tail)
+                .layoutPriority(1)
             Spacer(minLength: 8)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 statusText
