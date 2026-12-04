@@ -102,7 +102,14 @@ struct DetailsEditor: NSViewRepresentable {
             textView.typingAttributes[.font] = font
         }
         if textView.string != text {
-            textView.string = text
+            let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+            textView.breakUndoCoalescing()
+            if textView.shouldChangeText(in: fullRange, replacementString: text) {
+                textView.replaceCharacters(in: fullRange, with: text)
+                textView.didChangeText()
+            } else {
+                textView.string = text
+            }
             let end = (text as NSString).length
             textView.setSelectedRange(NSRange(location: end, length: 0))
             textView.scrollRangeToVisible(NSRange(location: end, length: 0))
@@ -123,7 +130,9 @@ struct DetailsEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
-            parent.text = textView.string
+            if parent.text != textView.string {
+                parent.text = textView.string
+            }
         }
     }
 }

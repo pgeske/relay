@@ -343,7 +343,7 @@ enum HandyTranscriber {
                     process.standardOutput = stdoutPipe
                     process.standardError = stderrPipe
 
-                    guard box.set(process) else {
+                    guard !box.isCancelled else {
                         continuation.resume(throwing: CancellationError())
                         return
                     }
@@ -353,6 +353,10 @@ enum HandyTranscriber {
                     } catch {
                         continuation.resume(throwing: DictationError.transcriptionFailed(error.localizedDescription))
                         return
+                    }
+
+                    if !box.set(process) {
+                        process.terminate()
                     }
 
                     // Drain stdout and stderr concurrently so Handy's verbose metal logs can't fill the stderr pipe and deadlock.
@@ -595,12 +599,12 @@ final class VoiceDictationController {
             } catch is CancellationError {
                 return
             } catch let err as DictationError {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 self.phase = .idle
                 self.transcribeTask = nil
                 self.error = err
             } catch {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 self.phase = .idle
                 self.transcribeTask = nil
                 self.error = .transcriptionFailed(error.localizedDescription)
