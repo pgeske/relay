@@ -54,7 +54,7 @@ function isMacOS26(): boolean {
   return process.platform === "darwin" && Number(release().split(".")[0]) >= 25;
 }
 
-/** True on macOS 26+ when only the legacy Relay Board.app exists (e.g. right after updating from <= 0.2.50). */
+/** True on macOS 26+ when only the legacy Relay Board.app exists (e.g. right after updating from <= 0.2.52). */
 export function needsBoardAppMigration(): boolean {
   return isMacOS26() && !existsSync(BOARD_APP_PATH) && existsSync(LEGACY_BOARD_APP_PATH);
 }
