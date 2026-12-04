@@ -59,7 +59,10 @@ struct DetailsEditor: NSViewRepresentable {
     let placeholder: String
     /// Takes the keyboard once it's on screen.
     var focusOnAppear = false
+    /// Increment to return keyboard focus to the text view (for example after stopping voice dictation).
+    var focusTrigger = 0
     let onSubmit: () -> Void
+    var onCancel: () -> Void = {}
     let onScreenshots: ([Screenshot]) -> Void
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -91,19 +94,30 @@ struct DetailsEditor: NSViewRepresentable {
         let textView = scrollView.documentView as! ScreenshotTextView
         textView.onScreenshots = onScreenshots
         textView.onSubmit = onSubmit
+        textView.onCancel = onCancel
         textView.placeholder = placeholder
         let font = NSFont.systemFont(ofSize: BoardTextStyle.body.rawValue * Zoom.shared.scale)
         if textView.font != font {
             textView.font = font
             textView.typingAttributes[.font] = font
         }
-        if textView.string != text { textView.string = text }
+        if textView.string != text {
+            textView.string = text
+            let end = (text as NSString).length
+            textView.setSelectedRange(NSRange(location: end, length: 0))
+            textView.scrollRangeToVisible(NSRange(location: end, length: 0))
+        }
+        if context.coordinator.lastFocusTrigger != focusTrigger {
+            context.coordinator.lastFocusTrigger = focusTrigger
+            DispatchQueue.main.async { textView.window?.makeFirstResponder(textView) }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: DetailsEditor
+        var lastFocusTrigger = 0
 
         init(parent: DetailsEditor) { self.parent = parent }
 
@@ -118,6 +132,7 @@ struct DetailsEditor: NSViewRepresentable {
 final class ScreenshotTextView: NSTextView {
     var onScreenshots: ([Screenshot]) -> Void = { _ in }
     var onSubmit: () -> Void = {}
+    var onCancel: () -> Void = {}
     var placeholder = "" { didSet { needsDisplay = true } }
 
     /// A plain-text view turns Paste off when the clipboard holds only an image, so ⌘V would never reach `paste`.
@@ -134,6 +149,14 @@ final class ScreenshotTextView: NSTextView {
             onSubmit()
         } else {
             super.keyDown(with: event)
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if hasMarkedText() {
+            super.cancelOperation(sender)
+        } else {
+            onCancel()
         }
     }
 
