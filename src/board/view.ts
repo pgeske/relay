@@ -20,7 +20,7 @@ import { AGENT_ACTIONS, type AgentAction } from "./store.ts";
 import type { TaskBoardView, TaskChipView } from "./taskBoard.ts";
 
 /**
- * The board as the Relay Board app draws it. Everything a card offers and how it words it is decided
+ * The board as the Relay app draws it. Everything a card offers and how it words it is decided
  * here, so the app only lays the board out, and an app built against an older relay still words new
  * steps right.
  */

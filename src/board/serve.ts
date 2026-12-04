@@ -66,7 +66,7 @@ export function reviewPrompt(url: string, options: ReviewPromptOptions = {}): st
   if (existingFindings > 0) {
     const intro = auto
       ? `Relay automatically followed up on ${url} because its latest agent review reported ${existingFindings} actionable finding${existingFindings === 1 ? "" : "s"} on the current commit.`
-      : `I pressed Review on the relay board for ${url}, which has ${existingFindings} actionable finding${existingFindings === 1 ? "" : "s"} on the current commit.`;
+      : `I pressed Review in Relay for ${url}, which has ${existingFindings} actionable finding${existingFindings === 1 ? "" : "s"} on the current commit.`;
     return (
       `${intro} Address the actionable findings with new commits (following the repo's commit conventions — signed if required; never force-push or amend shared history), ` +
       `run focused verification checks, and push them. Then run a reviewer agent on ${url} again and record the result with ` +
@@ -95,7 +95,7 @@ export function reviewPrompt(url: string, options: ReviewPromptOptions = {}): st
 
 function mergePrompt(url: string): string {
   return (
-    `I pressed Merge on the relay board for ${url}: that's my explicit approval to merge it. ` +
+    `I pressed Merge in Relay for ${url}: that's my explicit approval to merge it. ` +
     `Merge it the repo's normal way: squash by default, or its merge queue or merge-gate bot/comment if it uses one. ` +
     `Confirm the required checks and approvals first, and never bypass branch protection or admin-merge; ` +
     `if something blocks the merge, stop and tell me why. Then tell me how it went.`
@@ -105,7 +105,7 @@ function mergePrompt(url: string): string {
 export function fixCiPrompt(url: string, options: { auto?: boolean } = {}): string {
   const intro = options.auto
     ? `Relay automatically started a CI fix on ${url} because CI failed on its head commit.`
-    : `I pressed Fix CI on the relay board for ${url}.`;
+    : `I pressed Fix CI in Relay for ${url}.`;
   return (
     `${intro} Look at the failing checks on its head commit and find out why they failed. ` +
     `If it's a flaky or infrastructure failure, retry the failed jobs; if it's a real failure, fix it with a new commit ` +
@@ -136,7 +136,7 @@ export function addressFeedbackPrompt(url: string, { feedback }: Pick<PromptCont
     : "Reviewers left feedback it hasn't answered yet: find it on the PR (requested changes, open review threads, and conversation comments asking for something).";
   const intro = options.auto
     ? `Relay automatically started addressing reviewer feedback on ${url}.`
-    : `I pressed Address Feedback on the relay board for ${url}.`;
+    : `I pressed Address Feedback in Relay for ${url}.`;
   return (
     `${intro} ${which} ` +
     `Read each one in full on GitHub with gh, with the rest of its thread. Fix what they asked with new commits ` +
@@ -180,7 +180,7 @@ export function askApprovalPrompt(url: string, { approval, approvedBy }: Pick<Pr
     : `GitHub doesn't list anyone it still waits on, though it still needs approval: work out who from its required reviewers or CODEOWNERS ` +
       `(the owners of the files it changes; its merge gate's status may say what's missing)${leaveOut ? `, leaving out anyone who ${leaveOut}` : ""}, and ask each of them.`;
   return (
-    `I pressed Ask for Approval on the relay board for ${url}. ${who} ${DRAFT_ONLY} ` +
+    `I pressed Ask for Approval in Relay for ${url}. ${who} ${DRAFT_ONLY} ` +
     `First, find asks already sent: I often ask for review in Slack myself, outside the board. Search Slack with slack_search_public_and_private ` +
     `(review channels can be private) for messages containing ${url}, and for ${repo.split("/")[1]}#${number}, mine or anyone's. ` +
     `Then, for each reviewer, find the Slack channel where that team or person takes review requests: search Slack for the team's channel, or for earlier review requests sent to them. ` +
@@ -209,7 +209,7 @@ export function bumpPrompt(url: string, { approval, approvedBy }: Pick<PromptCon
   );
   const approved = approval.asks.flatMap((ask) => (ask.approved && ask.reviewer ? [ask.reviewer] : []));
   return (
-    `I pressed Bump on the relay board for ${url}: it still waits on approvals. Bump each of these asks, whose reviewer hasn't approved yet` +
+    `I pressed Bump in Relay for ${url}: it still waits on approvals. Bump each of these asks, whose reviewer hasn't approved yet` +
     `${approved.length ? ` (leave out the asks to ${approved.join(", ")}: they approved)` : ""}: ${asks.join("; ")}. ` +
     `For each, first find the ask as I actually sent it: when the board's link is a message permalink, that's the message; otherwise I send drafts myself, ` +
     `so search its channel for my message containing ${url}. ` +
@@ -227,7 +227,7 @@ export function bumpPrompt(url: string, { approval, approvedBy }: Pick<PromptCon
  */
 function refreshPrompt(url: string): string {
   return [
-    `I pressed Refresh on ${url} on the relay board: its card may be out of date. Check where the PR stands now by looking things up, not from memory, and record what the board is missing as the relay skill says:`,
+    `I pressed Refresh on ${url} in Relay: its card may be out of date. Check where the PR stands now by looking things up, not from memory, and record what the board is missing as the relay skill says:`,
     `a reviewer agent's result for its current commit, a Fix CI or Address Feedback result, or an approval ask for a reviewer the board lists none for (I may have sent a draft you wrote, or asked in Slack myself; search for it).`,
     `Don't record again what the board already has. Then bring this session's task card up to date too, if it's on one. ${DRAFT_ONLY} Don't post on GitHub.`,
   ].join(" ");

@@ -3,9 +3,9 @@ name: relay
 description: Relay's board of the user's tasks and PRs. Use at the start of any multi-step task in a relay session (anything taking more than a few minutes, code or not, like a change, a rollout, an investigation, or asking a team for something) to register it, and while working on it to record its plan, say what it waits on before stopping, and say when it's done; when asked to track this in relay; when asked where tasks or pull requests stand, what's ready to merge, or what's waiting on review; right after a reviewer agent finishes reviewing a pull request, after finishing a Fix CI or Address Feedback request from the board, or after drafting a Slack approval ask or bump for a pull request, to record it; and when taking over a pull request another session opened.
 ---
 
-# relay board
+# relay
 
-The Relay Board app has two views: **Tasks**, what the user is getting done, and **Pull Requests**. The user juggles several tasks at once, and attention is the bottleneck: the Tasks view exists so a task never gets forgotten while they look at another.
+The Relay app has two views: **Tasks**, what the user is getting done, and **Pull Requests**. The user juggles several tasks at once, and attention is the bottleneck: the Tasks view exists so a task never gets forgotten while they look at another.
 
 ## Tasks
 
@@ -66,7 +66,7 @@ EOF
 - The user can **block** a task on the board to set it aside: it moves to the Blocked column and stays there until they unblock it or you finish it. That's separate from `--blocked-on`, which is what you say it waits on.
 - `relay task depend T-12` records that this session's task depends on T-12; `relay task undepend T-12` removes the link. To name both tasks, use `relay task depend T-15 T-12` (T-15 depends on T-12). Links show on the board and in `relay task show`; they don't change the task's stage or whose turn it is.
 
-**When the board hands you a task** ("I started T-12 from the relay board"), this session is already on it: don't register it again. When the board asks you to track a session, register what it's working on with `relay task new`, or say it isn't a task. `relay task link <task>` puts this session on an existing task (say, a second session on the same work). `relay task show` prints this session's task; `relay task --json` lists them all, in a column per stage (`idea`, `research`, `plan`, `doing`, `ship`, `blocked`, `done`), each card's `turn` saying whose move it is (`you`, `agent`, `progress`, `bump`, `others`, `hold`, `blocked`, `idle`, `idea`, `done`), then `untracked` sessions.
+**When Relay hands you a task** ("I started T-12 from Relay"), this session is already on it: don't register it again. When Relay asks you to track a session, register what it's working on with `relay task new`, or say it isn't a task. `relay task link <task>` puts this session on an existing task (say, a second session on the same work). `relay task show` prints this session's task; `relay task --json` lists them all, in a column per stage (`idea`, `research`, `plan`, `doing`, `ship`, `blocked`, `done`), each card's `turn` saying whose move it is (`you`, `agent`, `progress`, `bump`, `others`, `hold`, `blocked`, `idle`, `idea`, `done`), then `untracked` sessions.
 
 ## Pull requests
 
@@ -86,7 +86,7 @@ After the lanes: PRs merged recently. PRs waiting on the user's review aren't on
 ## Reading the board
 
 - `relay board --json` for data. Each card has `pr` (including `mergeState`, `approvedBy`, `approvedFor`: the teams those approvals were on behalf of, `waitingOn`: reviewers, people or teams, still asked, and `discussion`: what reviewers said), `ci` (`passed`/`failed`/`running`/`none`), `mergeBlocker` (what keeps it from merging besides CI, e.g. "1 approval missing", or null), `agentReview`, `ciFix` (the latest Fix CI result: `fixed`/`not-fixed`, with `stale` once newer commits landed), `feedback` (what reviewers asked that the author hasn't answered, oldest first, each with `kind`: `changes-requested`/`thread`/`comment`, `author`, `body`, `url`, `at`, and a thread's `path`), `feedbackFix` (the latest Address Feedback result: `addressed`/`not-addressed`), `approval` (the Slack asks for approval: `asks`, one per reviewer, each with `reviewer`, `channel`, `askedAt`, `recordedAt`, `source` (`drafted`, or `found` already sent), `bumpedAt`, `slackUrl`, and `approved` once that reviewer approved; and `unasked`: reviewers the PR waits on that no ask went to yet), and `requests`: where each request the board sent the PR's session stands, per step (`review`, `merge`, `fix-ci`, `address-feedback`, `ask-approval`, `bump`: `none`, `running`, or `stalled` when the session stopped without finishing). `owners` maps "owner/repo#number" to the session in charge of it.
-- `relay board` opens the human view, the Relay Board macOS app (prefix `B` inside relay does the same). It is for the user; read `--json` yourself.
+- `relay board` opens the human view, the Relay macOS app (prefix `B` inside relay does the same). It is for the user; read `--json` yourself.
 
 ## The session in charge of a PR
 

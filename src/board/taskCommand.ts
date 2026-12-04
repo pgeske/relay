@@ -42,7 +42,7 @@ import {
 
 export const TASK_HELP = `relay task: what you're getting done, a level above pull requests.
 
-Agents keep tasks current as they work; the Relay Board app's Tasks view shows which need you.
+Agents keep tasks current as they work; the Relay app's Tasks view shows which need you.
 
 Usage:
   relay task                          List your tasks

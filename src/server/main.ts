@@ -321,7 +321,7 @@ function sendImage(res: ServerResponse, image: { bytes: Buffer; contentType: str
 }
 
 /**
- * The Relay Board app's endpoints: `GET /api/board` is the board as the app shows it, and
+ * The Relay app's endpoints: `GET /api/board` is the board as the app shows it, and
  * `POST /api/board/actions/<action>` with `{ "pr": "owner/repo#12" }` runs one of a card's controls.
  * `POST /api/board/tasks` creates a task, and `POST /api/board/tasks/actions/<action>` with
  * `{ "task": 12 }` (or `{ "session": "<file>" }`) runs one of a task card's controls.

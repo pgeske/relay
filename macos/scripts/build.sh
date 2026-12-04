@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Relay Board, relay's PR board for macOS, and installs it to ~/Applications.
+# Builds Relay, relay's macOS app for tasks and PRs, and installs it to ~/Applications.
 #   macos/scripts/build.sh               build for this Mac and install it (reopening it if it was open)
 #   macos/scripts/build.sh --zip <path>  build for Apple Silicon and Intel into a zip, without installing
 # Needs Swift 6.2 or newer with the macOS 26 SDK: Xcode 26, or just its Command Line Tools.
@@ -7,7 +7,7 @@ set -euo pipefail
 
 macos="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(dirname "$macos")"
-name="Relay Board"
+name="Relay"
 bundle_id="io.github.pgeske.relay.board"
 
 zip=""
@@ -27,12 +27,14 @@ binaries=()
 for arch in "${archs[@]}"; do
   triple="$arch-apple-macosx26.0"
   swift build -c release --package-path "$macos" --triple "$triple"
-  binaries+=("$(swift build -c release --package-path "$macos" --triple "$triple" --show-bin-path)/RelayBoard")
+  bin="$(swift build -c release --package-path "$macos" --triple "$triple" --show-bin-path)/Relay"
+  cp "$bin" "$build/Relay-$arch"
+  binaries+=("$build/Relay-$arch")
 done
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/RelayBoard"
+lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Relay"
 sed "s/__VERSION__/$version/g" "$macos/Info.plist" > "$app/Contents/Info.plist"
 
 # The iPhone app's icon, on the macOS icon grid.
@@ -56,14 +58,39 @@ if [[ -n "$zip" ]]; then
 fi
 
 dest="$HOME/Applications/$name.app"
+legacy_dest="$HOME/Applications/Relay Board.app"
+running_app_count() {
+  osascript -l JavaScript - "$bundle_id" <<'EOF'
+ObjC.import("AppKit");
+function run(argv) {
+  return $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]).count;
+}
+EOF
+}
+quit_running_apps() {
+  osascript -l JavaScript - "$bundle_id" <<'EOF'
+ObjC.import("AppKit");
+function run(argv) {
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
+  for (let i = 0; i < apps.count; i++) apps.objectAtIndex(i).terminate();
+}
+EOF
+}
 running=false
-if pgrep -xq RelayBoard; then
+if [[ "$(running_app_count)" -gt 0 ]]; then
   running=true
-  osascript -e "tell application id \"$bundle_id\" to quit"
-  while pgrep -xq RelayBoard; do sleep 0.2; done
+  quit_running_apps >/dev/null
+  for _ in $(seq 1 50); do
+    [[ "$(running_app_count)" -eq 0 ]] && break
+    sleep 0.2
+  done
+  if [[ "$(running_app_count)" -gt 0 ]]; then
+    echo "build.sh: timed out waiting for $bundle_id to quit" >&2
+    exit 1
+  fi
 fi
 mkdir -p "$HOME/Applications"
-rm -rf "$dest"
+rm -rf "$dest" "$legacy_dest"
 ditto "$app" "$dest"
 # So `open -b` and Spotlight find it right away.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest"

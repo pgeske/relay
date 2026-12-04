@@ -23,7 +23,7 @@ struct BoardWindow: View {
         }
         // Text without a font of its own, like sidebar rows, follows the zoom too.
         .font(.zoomed(.body))
-        .navigationTitle("Relay Board")
+        .navigationTitle("Relay")
         .navigationSubtitle(status)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -192,7 +192,7 @@ private struct BoardContent: View {
                 Label("Couldn't load the board from GitHub", systemImage: "exclamationmark.icloud")
             } description: {
                 Text(error).textSelection(.enabled)
-                Text("Relay Board tries again every minute.")
+                Text("Relay tries again every minute.")
             } actions: {
                 Button("Try Again") { model.refreshNow() }
             }
@@ -289,13 +289,13 @@ private struct FailureView: View {
         case .serverNotRunning:
             "The board comes from relay's server on port \(model.client.server.port). Start it in the background, and it starts at every login:"
         case .noToken(let path):
-            "Relay Board signs in to relay's server with the token at \(path), which the server creates when it first runs. Start it with:"
+            "Relay signs in to relay's server with the token at \(path), which the server creates when it first runs. Start it with:"
         case .unauthorized:
             "The token at \(model.client.server.tokenPath) doesn't match the server's. Restart the server so it reads the current one:"
         case .serverTooOld:
             "This version of relay has no board for the app. Update it:"
         case .server:
-            "Relay Board tries again shortly."
+            "Relay tries again shortly."
         }
     }
 

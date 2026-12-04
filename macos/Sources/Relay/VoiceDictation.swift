@@ -10,7 +10,7 @@ enum HandyLocator {
     static let downloadURL = URL(string: "https://handy.computer")!
 
     /// Finds the Handy executable, checking the macOS app bundle first so this works even when
-    /// Relay Board is launched from Finder (where PATH excludes Homebrew and ~/.local/bin).
+    /// Relay is launched from Finder (where PATH excludes Homebrew and ~/.local/bin).
     @MainActor
     static func findBinary() -> URL? {
         var candidates: [URL] = []
@@ -98,7 +98,7 @@ enum DictationError: Error, Equatable {
         case .noModelInstalled(let detail):
             detail ?? "Download and select a speech model in Handy before dictating."
         case .microphoneDenied:
-            "Relay Board doesn't have microphone access. Allow it in System Settings → Privacy & Security → Microphone."
+            "Relay doesn't have microphone access. Allow it in System Settings → Privacy & Security → Microphone."
         case .noMicrophone:
             "No microphone input device is available."
         case .recordingFailed(let detail):
@@ -827,7 +827,7 @@ private struct HandyMissingPopover: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Handy is not installed", systemImage: "mic.slash")
                 .font(.zoomedHeadline)
-            Text("Voice dictation in Relay Board runs locally through Handy. Install Handy and download a speech model to enable recording here.")
+            Text("Voice dictation in Relay runs locally through Handy. Install Handy and download a speech model to enable recording here.")
                 .font(.zoomed(.subheadline))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
