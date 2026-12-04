@@ -162,9 +162,9 @@ final class ChatStore {
         if streamTask == nil {
             restartStream()
         }
-        if models.isEmpty {
-            await loadModels()
-        }
+        // Refetched on every visit so models added since (a new provider in omp) show up;
+        // a failed fetch keeps the last list.
+        await loadModels()
         await loadVoiceSetting()
     }
 

@@ -221,10 +221,10 @@ final class BoardModel {
         }
     }
 
-    /// Asks omp which models it has, once: the list only changes when you add a provider.
+    /// Asks omp which models it has each time the New Task sheet opens, so a provider added while
+    /// the board stays open shows up. A failed fetch keeps the last list.
     func loadModelChoices() async {
-        guard modelChoices == nil else { return }
-        modelChoices = try? await client.models()
+        if let choices = try? await client.models() { modelChoices = choices }
     }
 
     /// Connects to the server's live SSE stream, reconnecting automatically on drops and falling back
