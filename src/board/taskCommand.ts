@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { parsePaneTitle } from "../server/sessions.ts";
+import { readPaneState } from "../server/sessions.ts";
 import type { Pane } from "../tmux.ts";
 import { currentSessionFile, flagValue, liveSessions, loadBoard, parsePrRef, readSummary } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
@@ -87,7 +87,7 @@ export function readSessionInfo(files: Iterable<string>, live: Map<string, Pane>
   for (const file of new Set(files)) {
     const pane = live.get(file);
     const header = readSessionHeader(file);
-    const paneState = pane ? parsePaneTitle(pane.title, pane.cwd) : null;
+    const paneState = pane ? readPaneState(pane, file) : null;
     sessionInfo.set(file, {
       sessionFile: file,
       title: paneState?.title || header.title,
