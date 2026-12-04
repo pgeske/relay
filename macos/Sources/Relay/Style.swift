@@ -127,30 +127,6 @@ extension BoardAction {
     }
 }
 
-extension TaskColumn {
-    var symbol: String {
-        switch id {
-        case "idea": "lightbulb"
-        case "research": "magnifyingglass"
-        case "plan": "list.number"
-        case "doing": "hammer"
-        case "ship": "shippingbox.fill"
-        case "blocked": "nosign"
-        case "done": "checkmark.seal.fill"
-        default: "circle"
-        }
-    }
-
-    /// Ready to ship and Shipped wear green: that's where work ends up. The rest stay neutral, so
-    /// the cards' own colors (whose move it is) stand out.
-    var tint: Color {
-        switch id {
-        case "ship", "done": .boardGreen
-        default: .secondary
-        }
-    }
-}
-
 extension Turn {
     /// Orange when it's your move, purple while the agent works, amber when it's time to bump people,
     /// blue while waiting on people (<24h), gray while on hold or parked.

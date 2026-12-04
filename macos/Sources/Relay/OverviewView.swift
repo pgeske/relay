@@ -11,32 +11,48 @@ struct OverviewView: View {
     var body: some View {
         let cards = model.taskCards
         let changes = model.changesSinceLastLook
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                if !model.untrackedSessions.isEmpty {
-                    UntrackedStrip(sessions: model.untrackedSessions)
-                }
-                let toBump = (overview.toBump ?? []).compactMap { cards[$0] }
-                UpNextSection(items: overview.upNext.compactMap { item in cards[item.id].map { (item, $0) } }, counts: overview.counts)
-                if !toBump.isEmpty {
-                    TimeToBumpSection(cards: toBump)
-                }
-                if let since = model.lastLook?.at, !changes.isEmpty {
-                    SinceLastLookSection(since: since, changes: changes.compactMap { change in cards[change.id].map { (change, $0) } })
-                }
-                if !overview.workstreams.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        OverviewHeader(title: "Workstreams", symbol: "square.stack.3d.up", tint: .secondary)
-                        ForEach(overview.workstreams) { WorkstreamBlock(workstream: $0, cards: cards) }
+        let shipped = model.shippedTasks
+        if model.taskColumns.allSatisfy(\.cards.isEmpty) && model.untrackedSessions.isEmpty {
+            ContentUnavailableView {
+                Label("No tasks yet", systemImage: "checklist")
+            } description: {
+                Text("Start one here, or ask any agent in relay to track what it's doing. Agents keep each task's stage and status current.")
+            } actions: {
+                Button("New Task…") { model.composing = true }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+            }
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    if !model.untrackedSessions.isEmpty {
+                        UntrackedStrip(sessions: model.untrackedSessions)
+                    }
+                    let toBump = (overview.toBump ?? []).compactMap { cards[$0] }
+                    UpNextSection(items: overview.upNext.compactMap { item in cards[item.id].map { (item, $0) } }, counts: overview.counts)
+                    if !toBump.isEmpty {
+                        TimeToBumpSection(cards: toBump)
+                    }
+                    if let since = model.lastLook?.at, !changes.isEmpty {
+                        SinceLastLookSection(since: since, changes: changes.compactMap { change in cards[change.id].map { (change, $0) } })
+                    }
+                    if !overview.workstreams.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            OverviewHeader(title: "Workstreams", symbol: "square.stack.3d.up", tint: .secondary)
+                            ForEach(overview.workstreams) { WorkstreamBlock(workstream: $0, cards: cards) }
+                        }
+                    }
+                    if !shipped.isEmpty {
+                        ShippedSection(cards: shipped)
                     }
                 }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
+                .frame(maxWidth: 920 * Zoom.shared.scale, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
-            .frame(maxWidth: 920 * Zoom.shared.scale, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.changedTaskIds, Set(changes.map(\.id)))
         }
-        .environment(\.changedTaskIds, Set(changes.map(\.id)))
     }
 }
 
@@ -127,6 +143,7 @@ private struct UpNextSection: View {
             OverviewHeader(title: "Up next", symbol: "hand.raised.fill", tint: .boardOrange)
             if let (first, card) = items.first {
                 UpNextLead(card: card, item: first)
+                    .id(card.id)
                 if items.count > 1 {
                     RowList {
                         ForEach(items.dropFirst(), id: \.0.id) { item, card in OverviewRow(card: card, meta: item.why) }
@@ -191,18 +208,32 @@ private struct UpNextLead: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Color.boardOrange)
+            if let plan = card.plan, plan.awaiting {
+                PlanNote(card: card, plan: plan)
+            }
             if let finish = card.finish, finish.awaiting {
                 DeliveryNote(card: card, finish: finish)
             }
-            Group {
-                // Nothing to click through: it asked you something, which you answer in its session.
-                if card.running == nil, card.steps.isEmpty, let open = card.session?.open {
-                    StepButton(step: open, target: .task(card.id))
-                } else {
-                    TaskStepSlot(card: card)
-                }
+            if !card.prs.isEmpty {
+                VStack(alignment: .leading, spacing: 3) { PRLines(prs: card.prs) }
+                    .font(.zoomed(.subheadline))
             }
-            .padding(.top, 2)
+            if card.running != nil || !card.steps.isEmpty || card.session != nil {
+                Group {
+                    // Nothing to click through: it asked you something, which you answer in its session.
+                    if card.running == nil, card.steps.isEmpty, let open = card.session?.open {
+                        StepButton(step: open, target: .task(card.id))
+                    } else {
+                        HStack(spacing: 6) {
+                            TaskStepSlot(card: card)
+                            if let session = card.session {
+                                SecondaryStepButton(step: session.open, target: .task(card.id))
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .padding(14)
         .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
@@ -337,7 +368,7 @@ private struct OverviewRow: View {
     @Environment(\.changedTaskIds) private var changedTaskIds
     @State private var hovering = false
     @State private var showingDetails = false
-
+    @State private var showingPlan = false
     var body: some View {
         let zoom = Zoom.shared.scale
         let changed = changedTaskIds.contains(card.id)
@@ -376,12 +407,27 @@ private struct OverviewRow: View {
                 Text(running).font(.zoomed(.caption)).foregroundStyle(Color.boardPurple).fixedSize()
             } else if let step = card.steps.first {
                 let sending = model.isSending(step, on: .task(card.id))
-                Button { model.request(step, on: .task(card.id)) } label: {
-                    if sending { ProgressView().controlSize(.mini) } else { Text(step.label) }
+                if step.action == "approve-plan", let plan = card.plan {
+                    Button { showingPlan = true } label: {
+                        if sending { ProgressView().controlSize(.mini) } else { Text("Review Plan") }
+                    }
+                    .controlSize(.small)
+                    .disabled(sending)
+                    .help("Read the plan before approving it")
+                    .popover(isPresented: $showingPlan, arrowEdge: .trailing) {
+                        NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showingPlan)
+                    }
+                } else {
+                    Button { model.request(step, on: .task(card.id)) } label: {
+                        if sending { ProgressView().controlSize(.mini) } else { Text(step.label) }
+                    }
+                    .controlSize(.small)
+                    .disabled(sending)
+                    .help(step.hint)
                 }
-                .controlSize(.small)
-                .disabled(sending)
-                .help(step.hint)
+            }
+            if let session = card.session {
+                TerminalButton(card: card, session: session)
             }
             CardMenu { TaskMenuItems(card: card) }
         }
@@ -410,5 +456,42 @@ private struct OverviewRow: View {
     private var waitAge: String? {
         guard card.turn.isWaiting, let since = card.turn.since, since != "just now" else { return nil }
         return since
+    }
+}
+
+/// Recently shipped tasks, folded away at the bottom until you want history or to reopen one.
+private struct ShippedSection: View {
+    let cards: [TaskCard]
+
+    @AppStorage("overview.shipped.folded") private var folded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy(duration: 0.25)) { folded.toggle() }
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.zoomed(size: 10, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(folded ? 0 : 90))
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(Color.boardGreen)
+                    Text("Shipped")
+                        .font(.zoomed(.body).weight(.semibold))
+                    Text("\(cards.count)")
+                        .font(.zoomed(.caption).weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(folded ? "Show recently shipped tasks" : "Hide shipped tasks")
+            if !folded {
+                RowList { ForEach(cards) { DoneRow(card: $0) } }
+            }
+        }
     }
 }
