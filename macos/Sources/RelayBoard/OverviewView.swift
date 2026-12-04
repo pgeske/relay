@@ -143,6 +143,7 @@ private struct UpNextSection: View {
             OverviewHeader(title: "Up next", symbol: "hand.raised.fill", tint: .boardOrange)
             if let (first, card) = items.first {
                 UpNextLead(card: card, item: first)
+                    .id(card.id)
                 if items.count > 1 {
                     RowList {
                         ForEach(items.dropFirst(), id: \.0.id) { item, card in OverviewRow(card: card, meta: item.why) }

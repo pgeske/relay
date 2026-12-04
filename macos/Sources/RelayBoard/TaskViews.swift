@@ -548,7 +548,7 @@ struct TaskDetailsPopover: View {
                     }
                     if let finish = card.finish, let text = finish.text {
                         Divider()
-                        Text(finish.awaiting ? "What the agent delivered" : "Last delivery (sent back)")
+                        Text(finish.awaiting || card.stage == "done" ? "What the agent delivered" : "Last delivery (sent back)")
                             .font(.zoomed(.callout).weight(.semibold))
                             .foregroundStyle(.secondary)
                         MarkdownText(text: text)
@@ -573,7 +573,9 @@ struct TaskDetailsPopover: View {
                         }
                     }
                 }
+                .padding(.horizontal, 6)
             }
+            .padding(.horizontal, -6)
             .frame(maxHeight: 480 * Zoom.shared.scale)
             .scrollBounceBehavior(.basedOnSize)
             if !card.steps.isEmpty || card.running != nil {

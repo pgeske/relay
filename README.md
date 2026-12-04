@@ -71,9 +71,9 @@ flowchart LR
 - **A card looks stale? Refresh it.** **Refresh Status** in any task or PR card's menu asks its idle session to check where things stand (say, whether you sent the Slack draft it wrote) and report; for a session still working, relay reads it right away instead.
 - **Just say what you want.** A new task is what you write, nothing more: relay titles the card for you.
 - **Pick a model in a few keys.** In a new task, ⇧⌘M opens a finder like omp's `/switch`: type `op55` or `gpt 6.2`, Tab through thinking levels, press Return. Models you picked lately come first, and the next new task starts on the last one you picked.
-- **Nothing ships without you.** A finished task lands in **Ready to ship** with a note on what the agent did and how it checked. One click on **Ship It** and it's shipped.
+- **Nothing ships without you.** A finished task surfaces in **Up next** with a preview of what the agent did and how it checked. One click on **Ship It** and it's shipped.
 - **Plans wait for you,** unless you say the task can skip that step.
-- **Park what can wait.** **Mark Blocked** from a task's menu and it moves to **Blocked**, saying which stage it was in, until you press **Resume** or **Unblock**.
+- **Park what can wait.** **Mark Blocked** from a task's menu marks it **Blocked** (counted as parked) until you press **Resume** or **Unblock**.
 - **PRs come along.** PRs a task's session opens join the task and wear its color on the PR board.
 - **Tasks group themselves.** You never file a task: relay asks omp's main model which workstream, the broad effort it's part of, each new task belongs in, and splits a workstream into parts once its tasks fall into distinct pieces of work. It keeps the grouping steady and only revisits it when a new task comes in.
 

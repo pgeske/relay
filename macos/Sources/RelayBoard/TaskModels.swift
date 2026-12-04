@@ -107,7 +107,6 @@ struct TaskCard: Decodable, Sendable, Identifiable {
 extension TaskCard {
     var unshippedWaitsOn: [RelatedTask] { (dependsOn ?? []).filter { !$0.shipped } }
     var unshippedBlocks: [RelatedTask] { (neededBy ?? []).filter { !$0.shipped } }
-    var hasUnshippedLinks: Bool { !unshippedWaitsOn.isEmpty || !unshippedBlocks.isEmpty }
 }
 
 struct RelatedTask: Decodable, Sendable, Identifiable {
