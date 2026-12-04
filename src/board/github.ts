@@ -56,6 +56,8 @@ export interface PullRequest {
 export interface PrComment {
   author: string;
   authorIsBot: boolean;
+  /** GitHub authorAssociation (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, etc.) when returned by GraphQL. */
+  authorAssociation?: string;
   body: string;
   url: string;
   at: string;
@@ -100,7 +102,7 @@ const REVIEW_FIELDS = `
   latestOpinionatedReviews(first: 30) { nodes { state author { login } onBehalfOf(first: 10) { nodes { slug } } } }
   reviewRequests(first: 30) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } }`;
 
-const COMMENT_FIELDS = "author { __typename login } body url";
+const COMMENT_FIELDS = "author { __typename login } authorAssociation body url";
 
 /**
  * What reviewers said, and when the head commit was made, to tell what's still to address. Its own
@@ -148,6 +150,9 @@ const MAX_SEARCH_PAGES = 10;
 const PR_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${BASE_FIELDS} ${REVIEW_FIELDS} ${DISCUSSION_FIELDS} } }
 }`;
+const PR_WITH_CHECKS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${BASE_FIELDS} ${REVIEW_FIELDS} ${DISCUSSION_FIELDS} ${CHECK_FIELDS} } }
+}`;
 
 const FAILED_CONCLUSIONS: Record<string, true> = {
   FAILURE: true,
@@ -176,7 +181,7 @@ interface RawReviewFields {
 }
 
 type RawAuthor = { __typename: string; login: string } | null;
-type RawComment = { author: RawAuthor; body: string; url: string; createdAt?: string; submittedAt?: string | null };
+type RawComment = { author: RawAuthor; authorAssociation?: string; body: string; url: string; createdAt?: string; submittedAt?: string | null };
 
 /** The fields DISCUSSION_FIELDS reads, all absent when the query left them out. */
 interface RawDiscussionFields {
@@ -207,7 +212,14 @@ function isBot(author: RawAuthor): boolean {
 }
 
 function toComment(raw: RawComment): PrComment {
-  return { author: raw.author?.login ?? "ghost", authorIsBot: isBot(raw.author), body: raw.body, url: raw.url, at: raw.submittedAt ?? raw.createdAt ?? "" };
+  return {
+    author: raw.author?.login ?? "ghost",
+    authorIsBot: isBot(raw.author),
+    ...(raw.authorAssociation ? { authorAssociation: raw.authorAssociation } : {}),
+    body: raw.body,
+    url: raw.url,
+    at: raw.submittedAt ?? raw.createdAt ?? "",
+  };
 }
 
 function toDiscussion(raw: RawDiscussionFields): Discussion {
@@ -395,10 +407,11 @@ async function reread(source: BoardSource, pr: PullRequest, recheck: Set<string>
   }
 }
 
-/** Fetches one PR without its checks: for recording a result against its current head commit, or a step that names its reviewers. */
-export async function fetchPullRequest(source: BoardSource, repo: string, number: number): Promise<PullRequest> {
+/** Fetches one PR, optionally with its head commit's checks. */
+export async function fetchPullRequest(source: BoardSource, repo: string, number: number, options: { checks?: boolean } = {}): Promise<PullRequest> {
   const [owner, name] = repo.split("/");
-  const data = await graphql<{ repository: { pullRequest: RawPullRequest | null } | null }>(source, PR_QUERY, { owner, name, number });
+  const query = options.checks ? PR_WITH_CHECKS_QUERY : PR_QUERY;
+  const data = await graphql<{ repository: { pullRequest: RawPullRequest | null } | null }>(source, query, { owner, name, number });
   const raw = data.repository?.pullRequest;
   if (!raw) throw new Error(`no pull request ${repo}#${number}`);
   return toPullRequest(raw);

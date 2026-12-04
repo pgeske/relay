@@ -7,16 +7,20 @@ import {
   agentRequests,
   agentReviewSkips,
   approvalAsks,
+  hasAutoPrAction,
   latestAgentReviews,
   latestCiFixes,
   openBoardStore,
   recordAgentRequest,
+  recentAutoPrActionCount,
+  releaseAutoPrAction,
   requireAgentReview,
   recordAgentReview,
   recordApprovalAsk,
   recordApprovalBump,
   recordCiFix,
   skipAgentReview,
+  tryClaimAutoPrAction,
   type AgentReview,
   type CiFix,
 } from "./store.ts";
@@ -193,4 +197,31 @@ test("review requests from before every button shared one table move onto it", (
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("tryClaimAutoPrAction deduplicates targets, caps attempts per rolling window, and supports release", () => {
+  const db = openBoardStore(":memory:");
+  const windowMs = 2 * 60 * 60 * 1000;
+  const claim = (targetKey: string, triggeredAt: string, maxAttempts = 2) =>
+    tryClaimAutoPrAction(db, { repo: "acme/api", number: 7, action: "review", targetKey, triggeredAt, maxAttempts, windowMs });
+
+  expect(claim("sha-1", "2026-12-03T10:00:00Z")).toBe(true);
+  // Same target key cannot be claimed twice.
+  expect(claim("sha-1", "2026-12-03T10:05:00Z")).toBe(false);
+  expect(hasAutoPrAction(db, "acme/api", 7, "review", "sha-1")).toBe(true);
+
+  // A new commit can be claimed up to maxAttempts within the rolling window.
+  expect(claim("sha-2", "2026-12-03T10:30:00Z")).toBe(true);
+  expect(recentAutoPrActionCount(db, "acme/api", 7, "review", "2026-12-03T09:00:00Z")).toBe(2);
+  expect(claim("sha-3", "2026-12-03T11:00:00Z")).toBe(false);
+
+  // Releasing a failed claim frees both the target key and the attempt slot.
+  releaseAutoPrAction(db, "acme/api", 7, "review", "sha-2");
+  expect(hasAutoPrAction(db, "acme/api", 7, "review", "sha-2")).toBe(false);
+  expect(claim("sha-2", "2026-12-03T11:05:00Z")).toBe(true);
+
+  // Once earlier attempts age out of the rolling window, new targets can be claimed again.
+  expect(claim("sha-3", "2026-12-03T13:30:00Z")).toBe(true);
+  // Other actions on the same PR track independently.
+  expect(tryClaimAutoPrAction(db, { repo: "acme/api", number: 7, action: "fix-ci", targetKey: "sha-3", triggeredAt: "2026-12-03T13:31:00Z", maxAttempts: 2, windowMs })).toBe(true);
 });

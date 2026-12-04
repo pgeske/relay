@@ -49,12 +49,47 @@ export function isLocalRequest(req: IncomingMessage): boolean {
 
 export type BoardActionResult = { status: number; message: string };
 
-function reviewPrompt(url: string): string {
+export interface ReviewPromptOptions {
+  /** True when relay triggered the review proactively rather than a manual click on the board. */
+  auto?: boolean;
+  /** Actionable findings already recorded on the current head commit that still need fixing. */
+  existingFindings?: number;
+  /** Whether to also check and fix failing CI after pushing. Default: true. */
+  fixCi?: boolean;
+}
+
+export function reviewPrompt(url: string, options: ReviewPromptOptions = {}): string {
+  const { auto = false, existingFindings = 0, fixCi = true } = options;
+  const ciStep = fixCi
+    ? `Check CI on the head commit (\`gh pr checks\`): if a check failed, retry flaky/infrastructure failures or fix real failures (re-reviewing if code changed) and record \`relay board ci-fix ${url} --fixed|--not-fixed --summary -\`. `
+    : "";
+  if (existingFindings > 0) {
+    const intro = auto
+      ? `Relay automatically followed up on ${url} because its latest agent review reported ${existingFindings} actionable finding${existingFindings === 1 ? "" : "s"} on the current commit.`
+      : `I pressed Review on the relay board for ${url}, which has ${existingFindings} actionable finding${existingFindings === 1 ? "" : "s"} on the current commit.`;
+    return (
+      `${intro} Address the actionable findings with new commits (following the repo's commit conventions — signed if required; never force-push or amend shared history), ` +
+      `run focused verification checks, and push them. Then run a reviewer agent on ${url} again and record the result with ` +
+      `\`relay board review ${url} --passed\` or \`--findings <n>\`, adding \`--summary -\` with the reviewer's verdict and each finding on stdin (a heredoc). ` +
+      `Repeat up to 3 rounds until it passes (\`--passed\`); only stop and ask me if a finding genuinely requires a product or design decision. ` +
+      `${ciStep}` +
+      `Before stopping, update this session's relay task if it is on one (\`--blocked-on others\` once ready for human review, \`--blocked-on hold\` while waiting on CI/freeze, or \`--blocked-on me\` only if you need my decision). ` +
+      `Then tell me what was found and fixed.`
+    );
+  }
+  const intro = auto
+    ? `Relay automatically started an agent review of ${url} because its current commit has no passing agent review yet.`
+    : `Run a reviewer agent on ${url}.`;
   return (
-    `Run a reviewer agent on ${url}. When it finishes, record the result with ` +
-    `\`relay board review ${url} --passed\` or \`--findings <n>\`, adding \`--summary -\` with the reviewer's ` +
+    `${intro} ${auto ? `Run a reviewer agent on ${url} ` : ""}(also run a security-reviewer if the PR touches auth, permissions, secrets, or external inputs). ` +
+    `When it finishes, record the result with \`relay board review ${url} --passed\` or \`--findings <n>\`, adding \`--summary -\` with the reviewer's ` +
     `verdict and each finding on stdin (a heredoc), so the board can show what it said. ` +
-    `Then tell me what it found and ask before changing any code.`
+    `If there are actionable findings, automatically fix them with new commits (following the repo's commit conventions — signed if required; never force-push or amend shared history), ` +
+    `run focused verification checks, push, and run the reviewer agent again, recording the new result. Repeat up to 3 rounds until it passes (\`--passed\`); ` +
+    `only stop and ask me if a finding genuinely requires a product or design decision. ` +
+    `${ciStep}` +
+    `Before stopping, update this session's relay task if it is on one (\`--blocked-on others\` once ready for human review, \`--blocked-on hold\` while waiting on CI/freeze, or \`--blocked-on me\` only if you need my decision). ` +
+    `Then tell me what it found and what you fixed.`
   );
 }
 
@@ -67,14 +102,20 @@ function mergePrompt(url: string): string {
   );
 }
 
-function fixCiPrompt(url: string): string {
+export function fixCiPrompt(url: string, options: { auto?: boolean } = {}): string {
+  const intro = options.auto
+    ? `Relay automatically started a CI fix on ${url} because CI failed on its head commit.`
+    : `I pressed Fix CI on the relay board for ${url}.`;
   return (
-    `I pressed Fix CI on the relay board for ${url}. Look at the failing checks on its head commit and find out why they failed. ` +
-    `If it's a flaky or infrastructure failure, retry the failed jobs; if it's a real failure, fix it with a new signed commit and push it ` +
-    `(never force-push or amend shared history). Don't change behavior beyond what CI needs, and don't bypass or disable checks. ` +
+    `${intro} Look at the failing checks on its head commit and find out why they failed. ` +
+    `If it's a flaky or infrastructure failure, retry the failed jobs; if it's a real failure, fix it with a new commit ` +
+    `(following the repo's commit conventions — signed if required; never force-push or amend shared history) and push it. ` +
+    `Don't change behavior beyond what CI needs, and don't bypass or disable checks. ` +
     `Once the fix is pushed or the jobs retried (waiting for the rerun to finish when practical), record the result with ` +
     `\`relay board ci-fix ${url} --fixed --summary -\`, putting what failed, whether it was flaky, and what you did on stdin (a heredoc); ` +
-    `if you can't fix it, record \`--not-fixed\` with why. Then tell me how it went.`
+    `if you can't fix it, record \`--not-fixed\` with why. ` +
+    `If you pushed code changes, also run a reviewer agent on the updated commit, address any actionable findings, and record \`relay board review ${url} --passed|--findings <n> --summary -\`. ` +
+    `Before stopping, update this session's relay task if it is on one. Then tell me how it went.`
   );
 }
 
@@ -89,17 +130,23 @@ function feedbackLine(item: FeedbackItem, index: number): string {
  * Addresses what reviewers asked that the PR hasn't answered. Fixes go in as new commits; replies
  * are only drafted, since posting on GitHub needs the user's say-so.
  */
-export function addressFeedbackPrompt(url: string, { feedback }: Pick<PromptContext, "feedback">): string {
+export function addressFeedbackPrompt(url: string, { feedback }: Pick<PromptContext, "feedback">, options: { auto?: boolean } = {}): string {
   const which = feedback.length
     ? `Reviewers left feedback it hasn't answered yet: ${feedback.map(feedbackLine).join("; ")}.`
     : "Reviewers left feedback it hasn't answered yet: find it on the PR (requested changes, open review threads, and conversation comments asking for something).";
+  const intro = options.auto
+    ? `Relay automatically started addressing reviewer feedback on ${url}.`
+    : `I pressed Address Feedback on the relay board for ${url}.`;
   return (
-    `I pressed Address Feedback on the relay board for ${url}. ${which} ` +
-    `Read each one in full on GitHub with gh, with the rest of its thread. Fix what they asked with new signed commits and push them ` +
-    `(never force-push or amend shared history). Where you disagree, or a question needs an answer rather than code, don't change code for it. ` +
+    `${intro} ${which} ` +
+    `Read each one in full on GitHub with gh, with the rest of its thread. Fix what they asked with new commits ` +
+    `(following the repo's commit conventions — signed if required; never force-push or amend shared history) and push them. ` +
+    `Where you disagree, or a question needs an answer rather than code, don't change code for it. ` +
     `Draft a short reply to each one (what changed, or the answer), but don't post anything on GitHub (comments, replies, reviews, or resolving threads) until I say so. ` +
     `Then record it with \`relay board feedback ${url} --addressed --summary -\`, putting on stdin (a heredoc) each piece of feedback with what you changed or why not, ` +
-    `and the reply you drafted; if you can't address it, record \`--not-addressed\` with why. Then tell me what you changed and show me the replies.`
+    `and the reply you drafted; if you can't address it, record \`--not-addressed\` with why. ` +
+    `If you pushed code changes, also run a reviewer agent on the updated commit, address any actionable findings, record \`relay board review ${url} --passed|--findings <n> --summary -\`, and check CI. ` +
+    `Before stopping, update this session's relay task if it is on one (\`--blocked-on me --reason "Post drafted PR replies"\` if replies wait on me). Then tell me what you changed and show me the replies.`
   );
 }
 
@@ -188,10 +235,10 @@ function refreshPrompt(url: string): string {
 
 /** What each step button pastes into the PR's session, and how the board words it. */
 const REQUESTS: Record<AgentAction, { prompt: (url: string, context: PromptContext) => string; asked: string; running: string }> = {
-  review: { prompt: reviewPrompt, asked: "review", running: "reviewing" },
+  review: { prompt: (url) => reviewPrompt(url), asked: "review", running: "reviewing" },
   merge: { prompt: mergePrompt, asked: "merge", running: "merging" },
-  "fix-ci": { prompt: fixCiPrompt, asked: "fix CI on", running: "fixing CI on" },
-  "address-feedback": { prompt: addressFeedbackPrompt, asked: "address the feedback on", running: "addressing the feedback on" },
+  "fix-ci": { prompt: (url) => fixCiPrompt(url), asked: "fix CI on", running: "fixing CI on" },
+  "address-feedback": { prompt: (url, context) => addressFeedbackPrompt(url, context), asked: "address the feedback on", running: "addressing the feedback on" },
   "ask-approval": { prompt: askApprovalPrompt, asked: "draft Slack approval asks for", running: "drafting approval asks for" },
   bump: { prompt: bumpPrompt, asked: "draft Slack bumps for", running: "drafting bumps for" },
 };
@@ -254,6 +301,21 @@ export class ActionError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Sessions currently being prompted by either a board click or proactive automation. */
+const reservedSessions = new Set<string>();
+
+/** Reserves `sessionFile` for exclusive prompt delivery; returns false if another prompt is already in flight. */
+export function tryReserveSession(sessionFile: string): boolean {
+  if (reservedSessions.has(sessionFile)) return false;
+  reservedSessions.add(sessionFile);
+  return true;
+}
+
+/** Releases a session reservation obtained via `tryReserveSession`. */
+export function releaseSession(sessionFile: string): void {
+  reservedSessions.delete(sessionFile);
 }
 
 /**
@@ -352,17 +414,22 @@ export async function runBoardAction(action: string, prRef: string): Promise<Boa
       const why = asks.length ? "everyone it asked has approved" : "no approval ask is recorded for it yet";
       return { status: 409, message: `${repo}#${number} has nothing to bump: ${why}` };
     }
-    const url = `https://github.com/${repo}/pull/${number}`;
-    const context: PromptContext = { approval, approvedBy: pr?.approvedBy ?? [], feedback: pr ? openFeedback(pr, verdicts) : [] };
-    const reopened = await promptSession(owner.sessionFile, card.live, name, REQUESTS[action].prompt(url, context));
-    const store = openBoardStore();
+    if (!tryReserveSession(owner.sessionFile)) return { status: 409, message: `"${name}" is busy. Try again once it's idle.` };
     try {
-      recordAgentRequest(store, repo, number, action, new Date().toISOString(), pr?.headSha ?? null);
+      const url = `https://github.com/${repo}/pull/${number}`;
+      const context: PromptContext = { approval, approvedBy: pr?.approvedBy ?? [], feedback: pr ? openFeedback(pr, verdicts) : [] };
+      const reopened = await promptSession(owner.sessionFile, card.live, name, REQUESTS[action].prompt(url, context));
+      const store = openBoardStore();
+      try {
+        recordAgentRequest(store, repo, number, action, new Date().toISOString(), pr?.headSha ?? null);
+      } finally {
+        store.close();
+      }
+      notifyBoardChanged({ github: action === "merge" });
+      return { status: 200, message: `Asked "${name}" to ${REQUESTS[action].asked} ${repo}#${number}${reopened ? " (reopened it in a new relay tab)" : ""}` };
     } finally {
-      store.close();
+      releaseSession(owner.sessionFile);
     }
-    notifyBoardChanged({ github: action === "merge" });
-    return { status: 200, message: `Asked "${name}" to ${REQUESTS[action].asked} ${repo}#${number}${reopened ? " (reopened it in a new relay tab)" : ""}` };
   } catch (error) {
     if (error instanceof ActionError) return { status: error.status, message: error.message };
     throw error;

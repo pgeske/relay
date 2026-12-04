@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
 import { isLocalRequest, readActionBody, runBoardAction } from "../board/serve.ts";
 import { createTaskFromBoard, parseNewTask, readJsonBody, runTaskAction, type NewTaskRequest } from "../board/taskServe.ts";
+import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
 import { startWorkstreams } from "../board/workstreams.ts";
 import { endLiveCall, recoverInterruptedCall, startLiveCall } from "./live.ts";
@@ -580,6 +581,8 @@ export function runServer(): void {
 
   // Fixes task cards whose agents forget to report, as long as the server runs.
   startWatcher();
+  // Proactively runs reviewer agents, CI fixes, and feedback fixes on active PRs.
+  startAutoPrMonitor();
   // Groups tasks into workstreams and keeps each workstream's summary current.
   startWorkstreams();
 

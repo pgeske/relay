@@ -8,6 +8,7 @@ import { killWindow, pasteText, type Pane } from "../tmux.ts";
 import { nameTask, provisionalTitle } from "./autoTitle.ts";
 import { notifyBoardChanged } from "./boardEvents.ts";
 import { liveSessions } from "./command.ts";
+import { loadBoardConfig } from "./config.ts";
 import { readSessionHeader } from "./owners.ts";
 import { ActionError, modelArgs, openAgentTab, promptSession, showSession, type BoardActionResult } from "./serve.ts";
 import { openBoardStore } from "./store.ts";
@@ -48,6 +49,17 @@ const WAIT_ASK =
   "whenever you stop, say first what the task waits on: `relay task update --blocked-on me` only when nothing moves until I act, " +
   "`--blocked-on others` when it waits on people I can bump after 24h (reviewers, another team, an approval), " +
   "or `--blocked-on hold` when it waits on something unmovable I can't bump (a code freeze, a scheduled date, other tasks, CI, a rollout or bake).";
+/** Proactive PR lifecycle guidance matching the user's `autoPr` config switches. */
+function prReviewAsk(): string {
+  const { autoPr } = loadBoardConfig();
+  if (!autoPr.enabled || !autoPr.review) return "";
+  const ciPart = autoPr.fixCi ? ", and check/fix failing CI" : "";
+  return (
+    "Whenever you open a non-draft PR (or push substantive updates to one), proactively run a reviewer agent on it, record the result with `relay board review`, " +
+    `automatically fix actionable findings with new commits and re-review until it passes${ciPart} before stopping. `
+  );
+}
+
 function startPrompt(task: Task): string {
   const plan = task.approvePlan
     ? "When you have a plan, record it with `relay task plan --summary -` (the plan on stdin, through a heredoc) and stop there: I approve it on the board before you carry it out."
@@ -58,12 +70,13 @@ function startPrompt(task: Task): string {
     `I started ${taskRef(task.id)} from the relay board${request}` +
     `This session is on it already. Follow the Tasks section of the relay skill: relay keeps the card's stage and status current on its own, ` +
     `and ${WAIT_ASK} ` +
+    `${prReviewAsk()}` +
     `${plan} ${FINISH_ASK}`
   );
 }
 
 function approvePrompt(task: Task): string {
-  return `I approved your plan for ${taskRef(task.id)} on the relay board. Go ahead and carry it out; ${WAIT_ASK} ${FINISH_ASK}`;
+  return `I approved your plan for ${taskRef(task.id)} on the relay board. Go ahead and carry it out; ${WAIT_ASK} ${prReviewAsk()}${FINISH_ASK}`;
 }
 
 /**

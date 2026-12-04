@@ -361,10 +361,13 @@ export async function listClientPids(): Promise<number[]> {
   }
 }
 
+let pasteBufferSeq = 0;
+
 /** Pastes text into the pane, as bracketed paste when the TUI supports it, without pressing Enter. */
 export async function pasteOnly(paneId: string, text: string): Promise<void> {
-  await tmuxWithInput(["load-buffer", "-b", "relay-input", "-"], text);
-  await tmux(["paste-buffer", "-p", "-d", "-b", "relay-input", "-t", paneId]);
+  const buffer = `relay-input-${process.pid}-${++pasteBufferSeq}`;
+  await tmuxWithInput(["load-buffer", "-b", buffer, "-"], text);
+  await tmux(["paste-buffer", "-p", "-d", "-b", buffer, "-t", paneId]);
 }
 
 /** Pastes text into the pane and presses Enter. */

@@ -369,7 +369,7 @@ describe("Agent review", () => {
   test("Review is offered in Agent review, without asking first, and the row says none ran yet", () => {
     const view = card(pr({ checks: [] }));
     expect(view.lane).toBe("agent-review");
-    expect(view.steps).toMatchObject([{ action: "review", label: "Review", hint: "Asks the session to review this PR", confirm: null }]);
+    expect(view.steps).toMatchObject([{ action: "review", label: "Review", hint: "Asks the session to review this PR and fix any findings", confirm: null }]);
     expect(rowOf(view, "agent")).toMatchObject({ label: "Agent", tone: "ghost", value: "Not run", detail: null });
   });
 

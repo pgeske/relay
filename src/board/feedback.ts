@@ -20,6 +20,8 @@ import { commentVerdicts, openBoardStore, recordCommentVerdict } from "./store.t
 export interface FeedbackItem {
   kind: "changes-requested" | "thread" | "comment";
   author: string;
+  /** GitHub authorAssociation of the commenter (e.g. OWNER, MEMBER, COLLABORATOR) when available. */
+  authorAssociation?: string;
   /** What they said, in full. */
   body: string;
   url: string;
@@ -55,17 +57,45 @@ export function openFeedback(pr: PullRequest, verdicts: Map<string, boolean>): F
   const since = answeredAt(pr);
   const changeRequests = pr.discussion.changeRequests
     .filter((review) => fromPerson(pr, review) && review.at > since)
-    .map((review): FeedbackItem => ({ kind: "changes-requested", author: review.author, body: review.body, url: review.url, at: review.at, path: null }));
+    .map(
+      (review): FeedbackItem => ({
+        kind: "changes-requested",
+        author: review.author,
+        ...(review.authorAssociation ? { authorAssociation: review.authorAssociation } : {}),
+        body: review.body,
+        url: review.url,
+        at: review.at,
+        path: null,
+      }),
+    );
   const threads = pr.discussion.threads
     .filter((thread) => !thread.resolved && !thread.outdated && fromPerson(pr, thread.last))
     .map((thread): FeedbackItem => {
       // The reviewer's ask, when they started the thread; else what they replied.
       const ask = fromPerson(pr, thread.first) ? thread.first : thread.last;
-      return { kind: "thread", author: ask.author, body: ask.body, url: ask.url, at: thread.last.at, path: thread.path };
+      return {
+        kind: "thread",
+        author: ask.author,
+        ...(thread.last.authorAssociation ? { authorAssociation: thread.last.authorAssociation } : {}),
+        body: ask.body,
+        url: ask.url,
+        at: thread.last.at,
+        path: thread.path,
+      };
     });
   const comments = unansweredComments(pr)
     .filter((comment) => verdicts.get(comment.url) === true)
-    .map((comment): FeedbackItem => ({ kind: "comment", author: comment.author, body: comment.body, url: comment.url, at: comment.at, path: null }));
+    .map(
+      (comment): FeedbackItem => ({
+        kind: "comment",
+        author: comment.author,
+        ...(comment.authorAssociation ? { authorAssociation: comment.authorAssociation } : {}),
+        body: comment.body,
+        url: comment.url,
+        at: comment.at,
+        path: null,
+      }),
+    );
   return [...changeRequests, ...threads, ...comments].toSorted((a, b) => a.at.localeCompare(b.at));
 }
 

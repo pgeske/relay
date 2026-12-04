@@ -38,14 +38,41 @@ export interface BoardConfig {
     /** The omp model it asks: a `provider/id` (with an optional `:level`) or a role alias. Default: omp's fast `@smol` role. */
     model: string;
   };
+  /**
+   * Proactive PR follow-up: automatically ask a PR's idle session to run a reviewer agent (and
+   * address its findings), fix failing CI, or address human reviewer feedback without waiting for
+   * a manual click on the board.
+   */
+  autoPr: {
+    /** Master switch for all proactive PR triggers. Default: true. */
+    enabled: boolean;
+    /** Proactively run a reviewer agent and fix actionable findings on non-draft PRs. Default: true. */
+    review: boolean;
+    /** Proactively fix failing CI on non-draft PRs. Default: true. */
+    fixCi: boolean;
+    /** Proactively address human reviewer feedback (pushing fixes, drafting replies only). Default: true. */
+    addressFeedback: boolean;
+    /** Max automatic triggers per action per PR in a 2-hour rolling window. Default: 3. */
+    maxAttempts: number;
+  };
 }
 
-const DEFAULTS: BoardConfig = { sources: [{}], gateChecks: [], mergedDays: 7, reviewTeams: [], autoStatus: { enabled: true, model: "@smol" } };
+const DEFAULTS: BoardConfig = {
+  sources: [{}],
+  gateChecks: [],
+  mergedDays: 7,
+  reviewTeams: [],
+  autoStatus: { enabled: true, model: "@smol" },
+  autoPr: { enabled: true, review: true, fixCi: true, addressFeedback: true, maxAttempts: 3 },
+};
 
 /** Reads ~/.config/relay/board.json; every field is optional. */
 export function loadBoardConfig(): BoardConfig {
   if (!existsSync(BOARD_CONFIG_PATH)) return DEFAULTS;
-  const raw = JSON.parse(readFileSync(BOARD_CONFIG_PATH, "utf8")) as Partial<Omit<BoardConfig, "autoStatus">> & { autoStatus?: Partial<BoardConfig["autoStatus"]> };
+  const raw = JSON.parse(readFileSync(BOARD_CONFIG_PATH, "utf8")) as Partial<Omit<BoardConfig, "autoStatus" | "autoPr">> & {
+    autoStatus?: Partial<BoardConfig["autoStatus"]>;
+    autoPr?: Partial<BoardConfig["autoPr"]>;
+  };
   return {
     sources: raw.sources?.length ? raw.sources : DEFAULTS.sources,
     gateChecks: raw.gateChecks ?? DEFAULTS.gateChecks,
@@ -53,5 +80,6 @@ export function loadBoardConfig(): BoardConfig {
     mergedDays: raw.mergedDays ?? DEFAULTS.mergedDays,
     reviewTeams: raw.reviewTeams ?? DEFAULTS.reviewTeams,
     autoStatus: { ...DEFAULTS.autoStatus, ...raw.autoStatus },
+    autoPr: { ...DEFAULTS.autoPr, ...raw.autoPr },
   };
 }
