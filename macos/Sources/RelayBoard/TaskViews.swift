@@ -894,6 +894,8 @@ struct NewTaskSheet: View {
     @State private var chosenLevel: String?
     @AppStorage("newTaskModel") private var lastModel = ""
     @AppStorage("newTaskThinkingLevel") private var lastLevel = ""
+    @State private var dictation = VoiceDictationController()
+    @State private var editorFocusTrigger = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -905,25 +907,35 @@ struct NewTaskSheet: View {
                         .textCase(.uppercase)
                         .kerning(0.6)
                     Spacer()
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.zoomed(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22 * Zoom.shared.scale, height: 22 * Zoom.shared.scale)
-                            .background(.quaternary.opacity(0.6), in: .circle)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    .help("Close (Esc)")
+                    closeButton
                 }
                 // No title to write: relay names the task from what you say here.
-                DetailsEditor(text: $details, placeholder: "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too.", focusOnAppear: true, onSubmit: { submit(start: true) }) { pasted in
+                DetailsEditor(
+                    text: $details,
+                    placeholder: dictation.isRecording
+                        ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
+                        : "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too.",
+                    focusOnAppear: true,
+                    focusTrigger: editorFocusTrigger,
+                    onSubmit: { submit(start: true) },
+                    onCancel: {
+                        if dictation.isActive {
+                            dictation.cancel()
+                        } else {
+                            dismiss()
+                        }
+                    }
+                ) { pasted in
                     screenshots += pasted
                 }
                 .frame(minHeight: 200 * Zoom.shared.scale)
                 if !screenshots.isEmpty { screenshotStrip }
                 options
+                if let dictationError = dictation.error {
+                    DictationErrorBanner(error: dictationError) {
+                        dictation.error = nil
+                    }
+                }
             }
             .padding(.horizontal, 28)
             .padding(.top, 24)
@@ -938,9 +950,16 @@ struct NewTaskSheet: View {
         .onAppear {
             chosenModel = lastModel.isEmpty ? nil : lastModel
             chosenLevel = lastLevel.isEmpty ? nil : lastLevel
+            dictation.recheckHandy()
+        }
+        .onDisappear {
+            dictation.cancel()
         }
         .onChange(of: chosenModel) { lastModel = chosenModel ?? "" }
         .onChange(of: chosenLevel) { lastLevel = chosenLevel ?? "" }
+        .onChange(of: details) {
+            if dictation.error == .noSpeechDetected { dictation.error = nil }
+        }
         .task {
             await model.loadModelChoices()
             // A remembered model omp no longer offers falls back to its default.
@@ -967,9 +986,12 @@ struct NewTaskSheet: View {
         .controlSize(.large)
     }
 
-    /// Its two ways in, on a row of their own so they always show in full: keep it as an idea, or start it.
+    /// Voice dictation on the left, and its two ways in on the right: keep it as an idea, or start it.
     private var actions: some View {
         HStack(spacing: 10) {
+            VoiceDictationControl(dictation: dictation, isDisabled: model.isCreating) {
+                stopAndInsert()
+            }
             Spacer(minLength: 0)
             if model.isCreating { ProgressView().controlSize(.small) }
             Button { submit(start: false) } label: {
@@ -979,8 +1001,8 @@ struct NewTaskSheet: View {
             }
             .buttonStyle(.glass)
             .fixedSize()
-            .disabled(!ready)
-            .help("Keep it in Ideas without starting a session")
+            .disabled(!canSubmit)
+            .help(dictation.isRecording ? "Stop recording, insert text, and save as an idea" : "Keep it in Ideas without starting a session")
             Button { submit(start: true) } label: {
                 HStack(spacing: 6) {
                     Label("Start", systemImage: "play.fill")
@@ -992,11 +1014,32 @@ struct NewTaskSheet: View {
             .buttonStyle(StartButtonStyle())
             .fixedSize()
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(!ready)
-            .help("Open a session on it now (⌘↩)")
+            .disabled(!canSubmit)
+            .help(dictation.isRecording ? "Stop recording, insert text, and start a session (⌘↩)" : "Open a session on it now (⌘↩)")
         }
         .lineLimit(1)
         .controlSize(.large)
+        .animation(.easeOut(duration: 0.16), value: dictation.phase)
+    }
+
+    /// Only binds Esc when dictation is idle, so pressing Esc while recording discards the recording first.
+    @ViewBuilder private var closeButton: some View {
+        let button = Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .font(.zoomed(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22 * Zoom.shared.scale, height: 22 * Zoom.shared.scale)
+                .background(.quaternary.opacity(0.6), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(dictation.isActive ? "Close" : "Close (Esc)")
+
+        if dictation.isActive {
+            button
+        } else {
+            button.keyboardShortcut(.cancelAction)
+        }
     }
 
     /// The model and thinking level its sessions start on.
@@ -1006,10 +1049,41 @@ struct NewTaskSheet: View {
         }
     }
 
-    private var ready: Bool { !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.isCreating }
+    private var canSubmit: Bool {
+        guard !model.isCreating, !dictation.isTranscribing else { return false }
+        return dictation.isRecording || !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func stopAndInsert() {
+        dictation.stop(then: .insert) { transcript, _ in
+            if transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                dictation.error = .noSpeechDetected
+            } else {
+                details = VoiceDictationController.merge(transcript: transcript, into: details)
+            }
+            editorFocusTrigger += 1
+        }
+    }
 
     private func submit(start: Bool) {
-        guard ready else { return }
+        guard canSubmit else { return }
+        if dictation.isRecording {
+            dictation.stop(then: start ? .startTask : .saveIdea) { transcript, action in
+                let merged = VoiceDictationController.merge(transcript: transcript, into: details)
+                details = merged
+                if merged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    dictation.error = .noSpeechDetected
+                    editorFocusTrigger += 1
+                    return
+                }
+                createTask(details: merged, start: action == .startTask)
+            }
+            return
+        }
+        createTask(details: details, start: start)
+    }
+
+    private func createTask(details: String, start: Bool) {
         let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
         let task = NewTask(details: details, images: images, approvePlan: approvePlan, start: start, model: chosenModel, thinkingLevel: chosenLevel)
         Task {
