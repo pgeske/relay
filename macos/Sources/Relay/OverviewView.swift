@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Your tasks at a glance, for coming back to the board without rereading every card: what needs
 /// you, best first, with the top one ready to act on; then each workstream relay found in a line,
-/// with its open tasks a row each, grouped by its parts. Every row opens the task's details, like a card.
+/// with its open tasks a row each, grouped by its parts. Clicking a row jumps straight into its
+/// session, and its info button opens its full details.
 struct OverviewView: View {
     let overview: Overview
 
@@ -392,15 +393,15 @@ private struct OverviewRow: View {
                     .font(.zoomed(.subheadline).weight(.medium))
                     .truncationMode(.tail)
                 if let session = card.session {
-                    if model.isSending(session.open, on: .task(card.id)) {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "terminal")
-                            .font(.zoomed(.caption))
-                            .foregroundStyle(.secondary)
-                            .opacity(hovering ? 0.8 : 0)
-                            .animation(.easeOut(duration: 0.12), value: hovering)
-                    }
+                    let sending = model.isSending(session.open, on: .task(card.id))
+                    Image(systemName: "terminal")
+                        .font(.zoomed(.caption))
+                        .foregroundStyle(.secondary)
+                        .opacity(sending ? 0 : hovering ? 0.8 : 0)
+                        .animation(.easeOut(duration: 0.12), value: hovering)
+                        .overlay {
+                            if sending { ProgressView().controlSize(.mini) }
+                        }
                 }
             }
             .layoutPriority(1)
