@@ -655,7 +655,6 @@ private struct UntrackedRow: View {
         .onTapGesture { model.request(session.open, on: target) }
         .contextMenu { menuItems(target) }
         .onHover { hovering = $0 }
-        .help(session.open.hint)
     }
 
     @ViewBuilder private func menuItems(_ target: ActionTarget) -> some View {
