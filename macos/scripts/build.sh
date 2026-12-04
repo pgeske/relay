@@ -72,7 +72,7 @@ quit_running_apps() {
 ObjC.import("AppKit");
 function run(argv) {
   const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(argv[0]);
-  for (let i = 0; i < apps.count; i++) apps.objectAtIndex(i).terminate();
+  for (let i = 0; i < apps.count; i++) apps.objectAtIndex(i).terminate;
 }
 EOF
 }
