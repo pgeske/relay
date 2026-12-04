@@ -1,6 +1,6 @@
 /**
  * Lightweight in-process signals so mutations anywhere in relay's server (board actions, the
- * watcher, workstreams, auto-titles, comment judging) push updates to connected Relay Board
+ * watcher, workstreams, auto-titles, comment judging) push updates to connected Relay
  * windows and wake background workstreams right away, without circular imports.
  */
 
@@ -27,7 +27,7 @@ export function onWorkstreamsWake(listener: WakeListener): () => void {
   return () => workstreamListeners.delete(listener);
 }
 
-/** Tells connected Relay Board windows that board state changed (and optionally wakes workstreams). */
+/** Tells connected Relay windows that board state changed (and optionally wakes workstreams). */
 export function notifyBoardChanged(change: BoardChange = {}): void {
   for (const listener of boardListeners) listener(change);
   if (change.wakeWorkstreams) wakeWorkstreams();

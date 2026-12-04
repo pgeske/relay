@@ -20,12 +20,14 @@ export const FREEZE_CACHE_PATH = join(CACHE_DIR, "frozen-branches.json");
 export const GITHUB_REPO = "pgeske/relay";
 export const SERVER_PORT = Number(process.env.RELAY_PORT ?? 7878);
 
-/** The PR board's macOS app, built from macos/ and shipped with each release. */
-export const BOARD_APP_NAME = "Relay Board";
+/** The Relay macOS app, built from macos/ and shipped with each release. */
+export const BOARD_APP_NAME = "Relay";
 export const BOARD_APP_ID = "io.github.pgeske.relay.board";
 /** Where relay installs the app. */
 export const BOARD_APP_PATH = join(homedir(), "Applications", `${BOARD_APP_NAME}.app`);
+/** Legacy app path from before the app was renamed from "Relay Board" to "Relay". */
+export const LEGACY_BOARD_APP_PATH = join(homedir(), "Applications", "Relay Board.app");
 /** Where `relay board` looks for it, besides asking Launch Services by bundle identifier. */
 export const BOARD_APP_PATHS = [BOARD_APP_PATH, join("/Applications", `${BOARD_APP_NAME}.app`)];
 /** The app's release asset: one universal zip for every Mac. */
-export const BOARD_APP_ASSET = "relay-board-macos.zip";
+export const BOARD_APP_ASSET = "relay-macos.zip";

@@ -27,7 +27,7 @@ const HELP = `relay ${VERSION}: an agent multiplexer for omp, with an iPhone com
 
 Usage:
   relay                    Open relay (creates the session on first run)
-  relay board              Open the board app: your tasks and PRs (relay board --help)
+  relay board              Open the Relay app: your tasks and PRs (relay board --help)
   relay task               Your tasks, which agents keep current (relay task --help)
   relay pair [address]     Show a QR code that adds this computer to the Relay iPhone app
   relay server             Run the phone server in the foreground

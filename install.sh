@@ -59,20 +59,22 @@ chmod 755 "$tmp/$asset"
 mv "$tmp/$asset" "$INSTALL_DIR/relay"
 echo "Installed relay $tag to $INSTALL_DIR/relay"
 
-# The PR board's app (relay board), on macOS 26 and newer, from releases that have it.
-app_asset="relay-board-macos.zip"
-app="$HOME/Applications/Relay Board.app"
+# The Relay macOS app (relay board), on macOS 26 and newer, from releases that have it.
+app_asset="relay-macos.zip"
+app="$HOME/Applications/Relay.app"
+legacy_app="$HOME/Applications/Relay Board.app"
 if [ "$os" = "darwin" ] && [ -n "$(checksum "$app_asset")" ]; then
   if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]; then
     curl -fsSL -o "$tmp/$app_asset" "https://github.com/$REPO/releases/download/$tag/$app_asset"
     verify "$app_asset"
     mkdir -p "$tmp/app" "$HOME/Applications"
     ditto -x -k "$tmp/$app_asset" "$tmp/app"
-    rm -rf "$app"
-    mv "$tmp/app/Relay Board.app" "$app"
-    echo "Installed the Relay Board app to $app"
+    rm -rf "$app" "$legacy_app"
+    mv "$tmp/app/Relay.app" "$app"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" >/dev/null 2>&1 || true
+    echo "Installed the Relay app to $app"
   else
-    echo "Note: the Relay Board app (relay board) needs macOS 26 or newer; skipped it."
+    echo "Note: the Relay app (relay board) needs macOS 26 or newer; skipped it."
   fi
 fi
 

@@ -26,7 +26,7 @@ Five agents going at once is easy. Remembering which one is waiting on you is no
 ```mermaid
 flowchart TB
   you(("🙂 You"))
-  board["🗂️🔀 Relay Board<br/>tasks + PRs (Mac)"]
+  board["🗂️🔀 Relay<br/>tasks + PRs (Mac)"]
   phone["📱 iPhone app"]
   tabs["🖥️ Agent tabs<br/>one omp agent each"]
   gh[("GitHub")]
@@ -44,16 +44,16 @@ flowchart TB
 curl -fsSL https://raw.githubusercontent.com/pgeske/relay/main/install.sh | sh
 relay                   # open your agents (the first run starts one here)
 relay server install    # start the background server the board and phone talk to
-relay board             # open Relay Board (or prefix B inside relay)
+relay board             # open the Relay app (or prefix B inside relay)
 ```
 
-You need [tmux](https://github.com/tmux/tmux) and omp on your `PATH`. relay runs on macOS and Linux; Relay Board needs macOS 26 or newer. The installer puts `relay` in `~/.local/bin` (`RELAY_INSTALL_DIR` changes that) and Relay Board in `~/Applications`.
+You need [tmux](https://github.com/tmux/tmux) and omp on your `PATH`. relay runs on macOS and Linux; the Relay Mac app needs macOS 26 or newer. The installer puts `relay` in `~/.local/bin` (`RELAY_INSTALL_DIR` changes that) and `Relay.app` in `~/Applications`.
 
 ## 🗂️ Tasks
 
 A **task** is one thing you want done: a fix, a rollout, an investigation, or getting another team to do something. It can take a few sessions and PRs, or none at all.
 
-Relay Board opens on the **Overview**, for coming back to the board without rereading every card. **Up next** lists only what needs you, best first: what other tasks wait on, then what takes a click (ship it, approve a plan, merge a PR), then what's waited longest. The top one sits on a card of its own with its buttons, and a delivery shows what the agent did, to look over before you ship it. **Time to bump** flags tasks that have waited on people for 24 hours or more so you know when to follow up, while unmovable waits (code freezes, scheduled dates, other tasks, CI) sit quietly **On hold**. **Since you last looked** lists what moved while you were in another app (now needs you, time to bump, ready to ship, shipped, now waiting on others), and a blue dot marks those tasks wherever they show; **Mark Seen** clears it. Below it, **Workstreams** shows the broad efforts you're working on, each on a line with a dot per open task in its turn's color and a one-line summary of where it stands, then its tasks a row each, grouped under its parts (like **Search rollout › Indexing**).
+Relay opens on the **Overview**, for coming back to the board without rereading every card. **Up next** lists only what needs you, best first: what other tasks wait on, then what takes a click (ship it, approve a plan, merge a PR), then what's waited longest. The top one sits on a card of its own with its buttons, and a delivery shows what the agent did, to look over before you ship it. **Time to bump** flags tasks that have waited on people for 24 hours or more so you know when to follow up, while unmovable waits (code freezes, scheduled dates, other tasks, CI) sit quietly **On hold**. **Since you last looked** lists what moved while you were in another app (now needs you, time to bump, ready to ship, shipped, now waiting on others), and a blue dot marks those tasks wherever they show; **Mark Seen** clears it. Below it, **Workstreams** shows the broad efforts you're working on, each on a line with a dot per open task in its turn's color and a one-line summary of where it stands, then its tasks a row each, grouped under its parts (like **Search rollout › Indexing**).
 
 **All Tasks** lays the same tasks out as a Kanban board turned on its side: a section per stage, top to bottom, from **Ideas** through **Research**, **Plan**, and **Doing** to **Ready to ship** and **Shipped**, so the closer a task is to done, the further down it sits. Tasks that stopped until someone acts, you or someone else, tasks on hold, and tasks you've set aside wait in **Blocked**, just above Shipped, so the stage sections only hold work that's moving. Every card has the same shape: a colored pill for whose move it is (**Needs you**, **Agent working**, **Time to bump**, **Waiting on others**, **On hold**, **Blocked**), then labeled rows for the agent's latest update, its plan, and its PRs. Click the session row to open the task's tab in your terminal. Open sessions that no task knows about show up in a line above the board, so nothing slips through.
 
@@ -145,18 +145,18 @@ relay board --json                      # every PR, by lane
 
 The full details live in two reference docs:
 
-- 📘 [**Relay Board**](docs/board.md): every task section and PR lane, each button, what gets recorded, settings (`~/.config/relay/board.json`), and how the board's endpoints stay local.
+- 📘 [**Relay (Mac app)**](docs/board.md): every task section and PR lane, each button, what gets recorded, settings (`~/.config/relay/board.json`), and how the board's endpoints stay local.
 - 📗 [**iPhone app**](docs/iphone.md): the phone server, pairing, and live voice setup.
 
 ## 🔄 Updates
 
-relay checks for new releases in the background and shows `relay x.y.z available` in the tab bar. Then run `relay update`. It swaps in the new binary (and Relay Board on a Mac), checks its SHA-256, reloads the tmux config, and restarts the phone server. Running agents keep running.
+relay checks for new releases in the background and shows `relay x.y.z available` in the tab bar. Then run `relay update`. It swaps in the new binary (and the Relay app on a Mac), checks its SHA-256, reloads the tmux config, and restarts the phone server. Running agents keep running.
 
 ## 📋 Commands
 
 ```
 relay                    Open relay (creates the session on first run)
-relay board              Open the board app: your tasks and PRs (relay board --help)
+relay board              Open the Relay app: your tasks and PRs (relay board --help)
 relay task               Your tasks, which agents keep current (relay task --help)
 relay pair [address]     Show a QR code that adds this computer to the Relay iPhone app
 relay server             Run the phone server in the foreground
@@ -180,14 +180,14 @@ bun run dev          # run from source
 bun run typecheck
 bun test
 bun run build        # dist/relay
-macos/scripts/build.sh   # build the Relay Board app and install it to ~/Applications
+macos/scripts/build.sh   # build the Relay app and install it to ~/Applications
 ```
 
 `RELAY_TMUX_SOCKET` and `RELAY_PORT` let a development copy run beside your real relay without touching it; `relay board` passes `RELAY_PORT` on to the app.
 
-The Relay Board app in [`macos/`](macos/) is a SwiftUI app built with Swift Package Manager, so it needs only the Command Line Tools with the macOS 26 SDK (Swift 6.2 or newer), not Xcode. `macos/scripts/build.sh` builds it for this Mac, turns the iPhone app's icon into a macOS one, ad-hoc signs the bundle, and installs it as `~/Applications/Relay Board.app`, reopening it if it was open.
+The Relay app in [`macos/`](macos/) is a SwiftUI app built with Swift Package Manager, so it needs only the Command Line Tools with the macOS 26 SDK (Swift 6.2 or newer), not Xcode. `macos/scripts/build.sh` builds it for this Mac, turns the iPhone app's icon into a macOS one, ad-hoc signs the bundle, and installs it as `~/Applications/Relay.app`, reopening it if it was open.
 
-To release, bump `version` in `package.json`, commit, and push a matching `vX.Y.Z` tag. The release workflow builds binaries for every platform and the Relay Board app (a universal `relay-board-macos.zip`), publishes them with a `checksums.txt`, and every machine then sees the update.
+To release, bump `version` in `package.json`, commit, and push a matching `vX.Y.Z` tag. The release workflow builds binaries for every platform and the Relay app (a universal `relay-macos.zip`), publishes them with a `checksums.txt`, and every machine then sees the update.
 
 ## License
 

@@ -12,7 +12,7 @@ import { waitText } from "./workstreams.ts";
  */
 
 /**
- * Columns in the order work moves (Relay Board stacks them top to bottom): a task sits in its stage's column while
+ * Columns in the order work moves (Relay stacks them top to bottom): a task sits in its stage's column while
  * it moves along, until its agent delivers (Ready to ship), then in Shipped once you ship it. One that stopped until
  * someone acts sits in Blocked, its pill saying who: you (an answer, a plan to approve, a PR to move along) or
  * others (a team, reviewers). So does one you blocked, until you unblock it.

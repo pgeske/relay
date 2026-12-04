@@ -12,9 +12,9 @@ test("an equal version is not an update, with or without a v prefix", () => {
   expect(isNewerVersion("0.2.1", "v0.2.0")).toBe(true);
 });
 
-test("a release's checksums name each asset, and a release without the board app has none for it", () => {
-  const checksums = "aaa  relay-darwin-arm64\nbbb  relay-board-macos.zip\n";
+test("a release's checksums name each asset, and a release without the macOS app has none for it", () => {
+  const checksums = "aaa  relay-darwin-arm64\nbbb  relay-macos.zip\n";
   expect(expectedChecksum(checksums, "relay-darwin-arm64")).toBe("aaa");
-  expect(expectedChecksum(checksums, "relay-board-macos.zip")).toBe("bbb");
-  expect(expectedChecksum("aaa  relay-darwin-arm64\n", "relay-board-macos.zip")).toBeUndefined();
+  expect(expectedChecksum(checksums, "relay-macos.zip")).toBe("bbb");
+  expect(expectedChecksum("aaa  relay-darwin-arm64\n", "relay-macos.zip")).toBeUndefined();
 });
