@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 
 enum SidebarItem: Hashable {
-    case overview
     case tasks
     case all
     case lane(String)
@@ -17,7 +16,7 @@ struct BoardWindow: View {
             Sidebar(selection: $model.section)
                 .navigationSplitViewColumnWidth(min: 190 * zoom, ideal: 215 * zoom, max: 280 * zoom)
         } detail: {
-            BoardContent(selection: model.section ?? .overview)
+            BoardContent(selection: model.section ?? .tasks)
                 // Centered under the board you're looking at, not the whole window with its sidebar.
                 .overlay(alignment: .bottom) { ToastView() }
         }
@@ -61,7 +60,7 @@ struct BoardWindow: View {
             // The app may have come to the front before the window listened for it.
             if NSApp.isActive { model.startedLooking() }
         }
-        // The Overview says what moved since you last looked away.
+        // Tasks says what moved since you last looked away.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.startedLooking() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.stoppedLooking() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.stoppedLooking() }
@@ -93,11 +92,9 @@ private struct Sidebar: View {
 
     var body: some View {
         List(selection: $selection) {
-            Section("Tasks") {
-                Label("Overview", systemImage: "scope")
+            Section {
+                Label("Tasks", systemImage: "checklist")
                     .badge(model.tasksWaitingOnYou)
-                    .tag(SidebarItem.overview)
-                Label("All Tasks", systemImage: "checklist")
                     .tag(SidebarItem.tasks)
             }
             Section("Pull Requests") {
@@ -142,7 +139,7 @@ private struct BoardContent: View {
 
     var body: some View {
         switch selection {
-        case .overview, .tasks:
+        case .tasks:
             tasksContent
         case .all, .lane:
             pullRequestsContent
@@ -151,16 +148,12 @@ private struct BoardContent: View {
 
     /// Tasks don't need GitHub: they show whenever relay's server answers.
     @ViewBuilder private var tasksContent: some View {
-        if model.board?.tasks != nil {
+        if let overview = model.board?.tasks?.overview {
             VStack(spacing: 0) {
                 if let failure = model.failure {
                     Banner(text: "\(failure.headline). Showing your tasks as they were.").padding([.horizontal, .top], 16)
                 }
-                if selection == .overview, let overview = model.board?.tasks?.overview {
-                    OverviewView(overview: overview)
-                } else {
-                    TasksView()
-                }
+                OverviewView(overview: overview)
             }
         } else if let failure = model.failure {
             FailureView(failure: failure)

@@ -57,15 +57,12 @@ final class BoardModel {
 
     let client = BoardClient(server: .fromEnvironment())
     /// The sidebar's pick: which view the window shows.
-    var section: SidebarItem? = .overview
+    var section: SidebarItem? = .tasks
     private var streamLoop: Task<Void, Never>?
     private var pollLoop: Task<Void, Never>?
     private var pendingBoard: Board?
     private var streamRetrySeconds = 1
     private var refreshes = 0
-    func showTasks() {
-        section = .tasks
-    }
 
     /// The lanes as the window shows them: the server's, with the requests and closes it hasn't caught up with.
     var lanes: [Lane] {
@@ -102,9 +99,14 @@ final class BoardModel {
     /// Tasks waiting on you.
     var tasksWaitingOnYou: Int { taskColumns.reduce(0) { $0 + $1.cards.count { $0.turn.needsYou } } }
 
-    /// Every task card the window shows, by id, for the overview's rows.
+    /// Every task card the window shows, by id, for the task list's rows.
     var taskCards: [Int: TaskCard] {
         Dictionary(taskColumns.lazy.flatMap(\.cards).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Recently shipped tasks, newest first, for the collapsible Shipped section.
+    var shippedTasks: [TaskCard] {
+        taskColumns.first { $0.id == "done" }?.cards ?? []
     }
 
     /// Where tasks stood when you last looked away from the board; nil until you first do.

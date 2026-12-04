@@ -1,122 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Your tasks as a Kanban board turned on its side: a section per stage, top to bottom in the order
-/// work moves, from Ideas to Shipped, so how close each task is to done reads at a glance. Each card
-/// says whose move it is. Open sessions no task knows about sit in a strip above the stages.
-struct TasksView: View {
-    @Environment(BoardModel.self) private var model
-    @State private var focusedTaskId: Int?
-    @State private var viewportHeight: CGFloat = 0
-
-    var body: some View {
-        let columns = model.taskColumns
-        let focusedCard = focusedTaskId.flatMap { id in columns.lazy.flatMap(\.cards).first { $0.id == id } }
-        let linkFocus = focusedCard.flatMap(TaskLinkFocus.init)
-        let untracked = model.untrackedSessions
-        if columns.allSatisfy(\.cards.isEmpty) && untracked.isEmpty {
-            ContentUnavailableView {
-                Label("No tasks yet", systemImage: "checklist")
-            } description: {
-                Text("Start one here, or ask any agent in relay to track what it's doing. Agents keep each task's stage and status current.")
-            } actions: {
-                Button("New Task…") { model.composing = true }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-            }
-        } else {
-            ScrollView {
-                // Plain, not lazy, for the same reason as the PR board's lanes: a lazy stack can hang the app.
-                VStack(alignment: .leading, spacing: 0) {
-                    if !untracked.isEmpty {
-                        UntrackedStrip(sessions: untracked)
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 6)
-                    }
-                    ForEach(columns) { StageSection(column: $0) }
-                }
-                .padding(.top, 6)
-                .padding(.bottom, linkFocus != nil ? 76 : 16)
-                .frame(maxWidth: .infinity, minHeight: viewportHeight, alignment: .topLeading)
-                .background {
-                    if linkFocus != nil {
-                        Color.clear
-                            .contentShape(.rect)
-                            .onTapGesture {
-                                withAnimation(.easeOut(duration: 0.15)) { focusedTaskId = nil }
-                            }
-                    }
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
-            .modifier(TaskConnections(focus: linkFocus, focusedId: $focusedTaskId))
-            .overlay(alignment: .bottom) {
-                if let linkFocus, let focusedCard {
-                    TaskLinkFocusBar(card: focusedCard, focus: linkFocus) {
-                        withAnimation(.easeOut(duration: 0.15)) { focusedTaskId = nil }
-                    }
-                    .padding(.bottom, model.toast == nil ? 22 : 78)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: linkFocus?.id)
-            .animation(.spring(duration: 0.35, bounce: 0.2), value: model.toast != nil)
-            .onChange(of: linkFocus == nil) { _, cleared in
-                if cleared && focusedTaskId != nil { focusedTaskId = nil }
-            }
-        }
-    }
-}
-
-/// One stage: its header, then its cards unless it's folded or empty. Clicking the header folds
-/// the stage.
-private struct StageSection: View {
-    let column: TaskColumn
-    @AppStorage private var folded: Bool
-
-    init(column: TaskColumn) {
-        self.column = column
-        // Shipped is history: it starts folded.
-        _folded = AppStorage(wrappedValue: column.id == "done", "tasks.\(column.id).folded")
-    }
-
-    var body: some View {
-        Section {
-            if !folded && !column.cards.isEmpty {
-                StageCards(column: column).sectionBox(lit: section.lit, tint: column.tint)
-            }
-        } header: {
-            SectionHeader(section: section, folded: $folded)
-        }
-    }
-
-    /// Ready to ship lights up while it holds anything: it's waiting on you to look.
-    private var section: SectionInfo {
-        SectionInfo(
-            title: column.title, hint: column.hint, symbol: column.symbol, tint: column.tint,
-            count: column.cards.count, lit: column.id == "ship" && !column.cards.isEmpty,
-            needsYou: column.cards.count { $0.turn.needsYou }
-        )
-    }
-}
-
-/// A stage's cards: Shipped as a list, since there's nothing left to do on them; every other stage
-/// as a grid that wraps to the window's width.
-private struct StageCards: View {
-    let column: TaskColumn
-
-    var body: some View {
-        if column.id == "done" {
-            RowList { ForEach(column.cards) { DoneRow(card: $0) } }
-        } else {
-            let zoom = Zoom.shared.scale
-            CardGrid(minimum: 260 * zoom, maximum: 380 * zoom, spacing: 10) {
-                ForEach(column.cards) { TaskCardView(card: $0) }
-            }
-        }
-    }
-}
-
 /// Open sessions no task knows about, folded into one line above the board until you open it.
 struct UntrackedStrip: View {
     let sessions: [UntrackedSession]
@@ -146,111 +30,6 @@ struct UntrackedStrip: View {
                 RowList { ForEach(sessions) { UntrackedRow(session: $0) } }
             }
         }
-    }
-}
-
-/// One task, in the same shape on every card: what it is, whose move it is and why, then labeled
-/// rows in a fixed order (Update, Plan, Delivered, PRs; a row shows when it has something to say),
-/// then its session and its one step forward. It fills the height it's offered, the extra above the
-/// footer, so a row of cards is one height and their footers line up. Clicking it shows its details
-/// and history.
-struct TaskCardView: View {
-    let card: TaskCard
-
-    @Environment(\.taskLinkFocus) private var linkFocus
-    @Environment(\.taskLinkFocusId) private var focusedTaskId
-    @State private var hovering = false
-    @State private var showingDetails = false
-
-    var body: some View {
-        let waitsOn = card.unshippedWaitsOn
-        let blocks = card.unshippedBlocks
-        let linked = card.hasUnshippedLinks
-        let focus = linkFocus
-        let role = focus?.role(of: card.id) ?? .unrelated
-        VStack(alignment: .leading, spacing: 9) {
-            VStack(alignment: .leading, spacing: 5) {
-                header(focus: focus, role: role)
-                Text(card.title)
-                    .font(.zoomed(.body).weight(.semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(card.title)
-            }
-            TurnLine(turn: card.turn)
-            if linked { DependencyLine(card: card, waitsOn: waitsOn, blocks: blocks) }
-            if let finish = card.finish, finish.awaiting {
-                DeliveryNote(card: card, finish: finish)
-            }
-            TaskRows(card: card)
-            Spacer(minLength: 0)
-            if card.session != nil || !card.steps.isEmpty || card.running != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Divider()
-                    if let session = card.session { TaskSessionLine(card: card, session: session) }
-                    TaskStepSlot(card: card)
-                }
-                .padding(.top, 2)
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .padding(12)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .shadow(color: .black.opacity(hovering ? 0.14 : 0.06), radius: hovering ? 6 : 2, y: hovering ? 3 : 1)
-        }
-        .overlay {
-            let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-            if let focus, role != .unrelated {
-                shape.strokeBorder(taskColor(focus.hue), lineWidth: 2)
-            } else {
-                let highlighted = card.turn.needsYou || card.turn.needsBump
-                shape.strokeBorder(highlighted ? card.turn.tint.opacity(hovering ? 0.6 : 0.4) : Color.primary.opacity(hovering ? 0.14 : 0.07), lineWidth: 1)
-            }
-        }
-        // While you look at one task's links, the cards it has nothing to do with step back.
-        .opacity(focus != nil && role == .unrelated ? 0.35 : 1)
-        .contentShape(.rect(cornerRadius: 12))
-        .onTapGesture {
-            if focus != nil && role == .unrelated {
-                withAnimation(.easeOut(duration: 0.15)) { focusedTaskId.wrappedValue = nil }
-            } else {
-                showingDetails = true
-            }
-        }
-        .popover(isPresented: $showingDetails, arrowEdge: .trailing) { TaskDetailsPopover(card: card, isPresented: $showingDetails) }
-        .anchorPreference(key: TaskLinkAnchors.self, value: .bounds) { bounds in
-            linked ? [card.id: bounds] : [:]
-        }
-        .onHover { hovering = $0 }
-        .onDisappear { if focusedTaskId.wrappedValue == card.id { focusedTaskId.wrappedValue = nil } }
-        .animation(.easeOut(duration: 0.15), value: hovering)
-        .help(focus != nil && role == .unrelated ? "Click to clear link focus" : "Show \(card.ref)'s details and history")
-        .contextMenu { TaskMenuItems(card: card) }
-    }
-
-    private func header(focus: TaskLinkFocus?, role: TaskLinkRole) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(taskColor(card.hue)).frame(width: 7 * Zoom.shared.scale)
-            Text(card.ref)
-                .fontWeight(.medium)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            // While another task's links are shown, the time gives way to how this card relates to it.
-            if let focus, role == .prerequisite || role == .dependent {
-                TaskLinkBadge(focus: focus, role: role)
-            } else {
-                Text(card.updatedAt, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                    .foregroundStyle(.tertiary)
-                    .help("Last update")
-            }
-            CardMenu { TaskMenuItems(card: card) }
-        }
-        .font(.zoomed(.caption))
-        .lineLimit(1)
     }
 }
 
@@ -323,71 +102,6 @@ private struct TurnLine: View {
     }
 }
 
-/// The card's labeled rows, always in this order: the agent's latest update, its plan, an earlier
-/// delivery, and its PRs. Labels sit in a column of their own, values beside them, like a PR card's.
-private struct TaskRows: View {
-    let card: TaskCard
-
-    var body: some View {
-        // Delivered once and sent back, or more work reported since: still worth a look.
-        let earlierDelivery = card.finish.flatMap { $0.awaiting ? nil : $0 }
-        if card.status != nil || card.plan != nil || earlierDelivery != nil || !card.prs.isEmpty {
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 5) {
-                if let status = card.status {
-                    GridRow(alignment: .firstTextBaseline) {
-                        RowLabel(symbol: "text.bubble", text: "Update")
-                        StatusText(status: status)
-                    }
-                }
-                if let plan = card.plan {
-                    GridRow(alignment: .firstTextBaseline) {
-                        RowLabel(symbol: "list.number", text: "Plan")
-                        NoteLine(
-                            note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]),
-                            state: plan.awaiting ? "Waiting for your approval" : plan.approved ? "Approved" : "Written",
-                            waiting: plan.awaiting,
-                            card: card
-                        )
-                    }
-                }
-                if let finish = earlierDelivery {
-                    GridRow(alignment: .firstTextBaseline) {
-                        RowLabel(symbol: "gift", text: "Delivered")
-                        NoteLine(
-                            note: Note(symbol: "gift", title: "Last delivery", text: finish.text ?? "The agent didn't say what it did.", at: finish.at, steps: []),
-                            state: "Sent back",
-                            waiting: false,
-                            card: card
-                        )
-                    }
-                }
-                if !card.prs.isEmpty {
-                    GridRow(alignment: .firstTextBaseline) {
-                        RowLabel(symbol: "arrow.triangle.pull", text: "PRs")
-                        VStack(alignment: .leading, spacing: 3) { PRLines(prs: card.prs) }
-                    }
-                }
-            }
-            .font(.zoomed(.subheadline))
-        }
-    }
-}
-
-/// A row's label: a symbol in a fixed box, so every label's text starts at the same place.
-private struct RowLabel: View {
-    let symbol: String
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 5) {
-            Image(systemName: symbol).frame(width: 16 * Zoom.shared.scale, alignment: .center)
-            Text(text).lineLimit(1).fixedSize()
-        }
-        .foregroundStyle(.secondary)
-        .gridColumnAlignment(.leading)
-    }
-}
-
 /// The latest report, in the agent's words, or relay's when it filled in for an agent that forgot.
 private struct StatusText: View {
     let status: TaskStatus
@@ -402,7 +116,7 @@ private struct StatusText: View {
 }
 
 /// Something the agent wrote for you to read: its plan, or why it says the task is done.
-private struct Note: Hashable {
+struct Note: Hashable {
     var symbol: String
     var title: String
     var text: String
@@ -411,34 +125,60 @@ private struct Note: Hashable {
     var steps: [String]
 }
 
-/// A note's row value: where it stands; clicking shows it, with its steps while they wait for you.
-private struct NoteLine: View {
-    let note: Note
-    let state: String
-    let waiting: Bool
+/// Turns a Markdown note into a few plain lines for inline previews, keeping inline styling.
+private func markdownPreview(_ text: String) -> AttributedString {
+    let lines = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("```") else { return nil }
+        return trimmed.replacing(/^(#+|[-*+]|\d+[.)])\s+/, with: "")
+    }
+    let plain = lines.joined(separator: "\n")
+    return (try? AttributedString(markdown: plain, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(plain)
+}
+
+/// The agent's plan, unwrapped right on the lead card while it waits for your approval.
+/// Clicking it shows the whole plan, with Approve Plan.
+struct PlanNote: View {
     let card: TaskCard
+    let plan: Plan
 
     @State private var hovering = false
     @State private var showing = false
 
     var body: some View {
         Button { showing = true } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(state)
-                    .foregroundStyle(waiting ? AnyShapeStyle(Color.boardOrange) : AnyShapeStyle(.secondary))
-                Image(systemName: "chevron.down").font(.zoomed(size: 7, weight: .bold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "list.number")
+                    Text("Plan")
+                    if let since = card.turn.since {
+                        Text(verbatim: "· \(since)").foregroundStyle(Color.boardBlue.opacity(0.75))
+                    }
+                    Spacer(minLength: 4)
+                    Text("Read it all").font(.zoomed(.caption)).opacity(hovering ? 1 : 0)
+                }
+                .font(.zoomed(.subheadline).weight(.semibold))
+                .foregroundStyle(Color.boardBlue)
+                Text(markdownPreview(plan.text))
+                    .font(.zoomed(.subheadline))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(Color.primary.opacity(hovering ? 0.07 : 0), in: .rect(cornerRadius: 5))
-            .padding(.horizontal, -4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.boardBlue.opacity(hovering ? 0.14 : 0.09), in: .rect(cornerRadius: 8))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .pointerStyle(.link)
-        .help("Show the \(note.title.lowercased())")
-        .popover(isPresented: $showing, arrowEdge: .bottom) { NotePopover(note: note, card: card, isPresented: $showing) }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help("Read the full plan before approving")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showing)
+        }
     }
 }
 
@@ -466,7 +206,7 @@ struct DeliveryNote: View {
                 }
                 .font(.zoomed(.subheadline).weight(.semibold))
                 .foregroundStyle(Color.boardGreen)
-                Text(preview)
+                Text(markdownPreview(text))
                     .font(.zoomed(.subheadline))
                     .foregroundStyle(.primary.opacity(0.85))
                     .lineLimit(4)
@@ -489,22 +229,10 @@ struct DeliveryNote: View {
     }
 
     private var text: String { finish.text ?? "The agent didn't say what it did." }
-
-    /// The note's Markdown read as a few plain lines: headings and list markers dropped, inline
-    /// styling (bold, code) kept.
-    private var preview: AttributedString {
-        let lines = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("```") else { return nil }
-            return trimmed.replacing(/^(#+|[-*+]|\d+[.)])\s+/, with: "")
-        }
-        let plain = lines.joined(separator: "\n")
-        return (try? AttributedString(markdown: plain, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(plain)
-    }
 }
 
 /// A note as the agent wrote it, with its steps (Approve Plan; Ship It, Not Yet) while they wait for you.
-private struct NotePopover: View {
+struct NotePopover: View {
     let note: Note
     let card: TaskCard
     @Binding var isPresented: Bool
@@ -525,8 +253,17 @@ private struct NotePopover: View {
             ScrollView { MarkdownText(text: note.text) }
                 .frame(maxHeight: 420)
                 .scrollBounceBehavior(.basedOnSize)
-            if !steps.isEmpty {
+            if !steps.isEmpty || card.session != nil {
                 HStack {
+                    if let session = card.session {
+                        Button {
+                            isPresented = false
+                            model.request(session.open, on: .task(card.id))
+                        } label: {
+                            Label(session.open.label, systemImage: "terminal")
+                        }
+                        .help(session.open.hint)
+                    }
                     Spacer()
                     // The first step is the way forward; the rest come before it, as macOS lays out buttons.
                     ForEach(steps.dropFirst().reversed(), id: \.self) { step in
@@ -552,8 +289,9 @@ private struct NotePopover: View {
     }
 }
 
+
 /// The task's PRs, a line each with where it is on the PR board; clicking one opens it.
-private struct PRLines: View {
+struct PRLines: View {
     let prs: [TaskPR]
     private let shown = 3
 
@@ -641,10 +379,60 @@ private struct TaskSessionLine: View {
     }
 }
 
+/// Compact one-click button on a task row to jump straight into its terminal session.
+struct TerminalButton: View {
+    let card: TaskCard
+    let session: TaskSession
+
+    @Environment(BoardModel.self) private var model
+    @State private var hovering = false
+
+    var body: some View {
+        let scale = Zoom.shared.scale
+        let sending = model.isSending(session.open, on: .task(card.id))
+        Button {
+            model.request(session.open, on: .task(card.id))
+        } label: {
+            Group {
+                if sending {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "terminal")
+                        .font(.zoomed(size: 11, weight: .semibold))
+                        .foregroundStyle(foreground)
+                }
+            }
+            .frame(width: 26 * scale, height: 20 * scale)
+            .background(Color.primary.opacity(hovering ? 0.12 : 0.05), in: .rect(cornerRadius: 6 * scale))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .padding(.vertical, -5 * scale)
+        .disabled(sending)
+        .onHover { hovering = $0 }
+        .pointerStyle(.link)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(tooltip)
+        .accessibilityLabel(session.open.label)
+    }
+
+    private var foreground: AnyShapeStyle {
+        if hovering { return AnyShapeStyle(.primary) }
+        return session.state == .closed ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary)
+    }
+
+    private var tooltip: String {
+        let state = session.state == .working ? " (working)" : session.state == .closed ? " (closed)" : ""
+        return "\(session.open.label): \(session.title)\(state) — \(session.open.hint)"
+    }
+}
+
 /// The task's next steps, or in their place what the agent is doing. The first is the way forward,
 /// a full-width button; any other (Not Yet beside Ship It) sits at its side, quieter.
 struct TaskStepSlot: View {
     let card: TaskCard
+    var onAction: (() -> Void)? = nil
 
     var body: some View {
         Group {
@@ -652,8 +440,8 @@ struct TaskStepSlot: View {
                 RunningLabel(text: running).transition(.blurReplace)
             } else if let primary = card.steps.first {
                 HStack(spacing: 6) {
-                    StepButton(step: primary, target: .task(card.id))
-                    ForEach(card.steps.dropFirst(), id: \.self) { SecondaryStepButton(step: $0, target: .task(card.id)) }
+                    StepButton(step: primary, target: .task(card.id), onAction: onAction)
+                    ForEach(card.steps.dropFirst(), id: \.self) { SecondaryStepButton(step: $0, target: .task(card.id), onAction: onAction) }
                 }
             }
         }
@@ -666,8 +454,6 @@ struct TaskMenuItems: View {
     let card: TaskCard
 
     @Environment(BoardModel.self) private var model
-    @Environment(\.taskLinkFocus) private var linkFocus
-    @Environment(\.taskLinkFocusId) private var focusedTaskId
 
     var body: some View {
         if let session = card.session {
@@ -681,14 +467,6 @@ struct TaskMenuItems: View {
             NSPasteboard.general.setString(card.ref, forType: .string)
         }
         Button("Rename…", systemImage: "pencil") { model.renamingTask = card }
-        if card.hasUnshippedLinks && card.stage != "done" {
-            let focused = linkFocus?.id == card.id
-            Button(focused ? "Hide Links" : "Show Links", systemImage: "point.3.connected.trianglepath.dotted") {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    focusedTaskId.wrappedValue = focused ? nil : card.id
-                }
-            }
-        }
         if card.dependsOn != nil {
             Button("Dependencies…", systemImage: "link") { model.editingDependencies = card }
         }
@@ -705,13 +483,17 @@ struct TaskDetailsPopover: View {
     @Binding var isPresented: Bool
 
     @Environment(BoardModel.self) private var model
-    @Environment(\.taskLinkFocus) private var linkFocus
-    @Environment(\.taskLinkFocusId) private var focusedTaskId
+    @State private var planExpanded: Bool
+
+    init(card: TaskCard, isPresented: Binding<Bool>) {
+        self.card = card
+        self._isPresented = isPresented
+        self._planExpanded = State(initialValue: card.plan?.awaiting == true)
+    }
 
     var body: some View {
         let waitsOn = card.unshippedWaitsOn
         let blocks = card.unshippedBlocks
-        let isFocused = linkFocus?.id == card.id
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(card.ref).foregroundStyle(.secondary).monospacedDigit()
@@ -719,57 +501,89 @@ struct TaskDetailsPopover: View {
                 Text(card.stageLabel).fontWeight(.semibold).foregroundStyle(taskColor(card.hue))
             }
             Text(card.title).font(.zoomedHeadline).fixedSize(horizontal: false, vertical: true)
-            if let details = card.details {
-                MarkdownText(text: details).foregroundStyle(.secondary)
-            }
-            TurnLine(turn: card.turn)
-            if !waitsOn.isEmpty || !blocks.isEmpty {
-                Divider()
-                TaskDetailsDependencies(
-                    card: card,
-                    waitsOn: waitsOn,
-                    blocks: blocks,
-                    isFocused: isFocused,
-                    toggleBoardFocus: {
-                        isPresented = false
-                        withAnimation(.easeOut(duration: 0.15)) { focusedTaskId.wrappedValue = isFocused ? nil : card.id }
-                    },
-                    edit: {
-                        isPresented = false
-                        model.editingDependencies = card
-                    }
-                )
-            }
-            if let finish = card.finish, let text = finish.text {
-                Divider()
-                Text("What the agent delivered").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
-                MarkdownText(text: text)
-            }
-            Divider()
-            Text("History").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(card.history.enumerated()), id: \.offset) { _, item in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(item.at, format: .relative(presentation: .numeric, unitsStyle: .narrow))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: 64 * Zoom.shared.scale, alignment: .leading)
-                            Text(item.text).fixedSize(horizontal: false, vertical: true)
-                            if item.auto {
-                                Text("auto").foregroundStyle(.tertiary).help("Relay filled this in from the session because the agent didn't report it")
+                VStack(alignment: .leading, spacing: 10) {
+                    if let details = card.details {
+                        MarkdownText(text: details).foregroundStyle(.secondary)
+                    }
+                    TurnLine(turn: card.turn)
+                    if let status = card.status {
+                        StatusText(status: status)
+                    }
+                    if let session = card.session {
+                        Divider()
+                        TaskSessionLine(card: card, session: session)
+                    }
+                    if !card.prs.isEmpty {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Pull Requests").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
+                            PRLines(prs: card.prs)
+                        }
+                    }
+                    if let plan = card.plan {
+                        Divider()
+                        DisclosureGroup(isExpanded: $planExpanded) {
+                            MarkdownText(text: plan.text)
+                                .padding(.top, 4)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("Plan").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
+                                Text(plan.awaiting ? "Waiting for approval" : plan.approved ? "Approved" : "Written")
+                                    .font(.zoomed(.caption).weight(.medium))
+                                    .foregroundStyle(plan.awaiting ? AnyShapeStyle(Color.boardOrange) : plan.approved ? AnyShapeStyle(Color.boardGreen) : AnyShapeStyle(.secondary))
                             }
-                            Spacer(minLength: 0)
-                            Text(item.stage).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !waitsOn.isEmpty || !blocks.isEmpty {
+                        Divider()
+                        TaskDetailsDependencies(
+                            waitsOn: waitsOn,
+                            blocks: blocks,
+                            edit: {
+                                isPresented = false
+                                model.editingDependencies = card
+                            }
+                        )
+                    }
+                    if let finish = card.finish, let text = finish.text {
+                        Divider()
+                        Text(finish.awaiting ? "What the agent delivered" : "Last delivery (sent back)")
+                            .font(.zoomed(.callout).weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        MarkdownText(text: text)
+                    }
+                    if !card.history.isEmpty {
+                        Divider()
+                        Text("History").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(card.history.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(item.at, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 64 * Zoom.shared.scale, alignment: .leading)
+                                    Text(item.text).fixedSize(horizontal: false, vertical: true)
+                                    if item.auto {
+                                        Text("auto").foregroundStyle(.tertiary).help("Relay filled this in from the session because the agent didn't report it")
+                                    }
+                                    Spacer(minLength: 0)
+                                    Text(item.stage).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                 }
             }
-            .frame(maxHeight: 320)
+            .frame(maxHeight: 480 * Zoom.shared.scale)
             .scrollBounceBehavior(.basedOnSize)
+            if !card.steps.isEmpty || card.running != nil {
+                Divider()
+                TaskStepSlot(card: card) { isPresented = false }
+            }
         }
         .font(.zoomed(.subheadline))
         .padding(16)
-        .frame(width: 420 * Zoom.shared.scale)
+        .frame(width: 460 * Zoom.shared.scale)
     }
 }
 
@@ -851,7 +665,7 @@ private struct UntrackedRow: View {
 }
 
 /// A finished task on a line of its own; clicking it shows its details.
-private struct DoneRow: View {
+struct DoneRow: View {
     let card: TaskCard
 
     @State private var hovering = false
@@ -865,6 +679,9 @@ private struct DoneRow: View {
             Spacer(minLength: 8)
             if let ago = card.turn.reason {
                 Text(ago).font(.zoomed(.caption)).foregroundStyle(.tertiary).fixedSize().help("Shipped \(ago)")
+            }
+            if let session = card.session {
+                TerminalButton(card: card, session: session)
             }
             CardMenu { TaskMenuItems(card: card) }
         }

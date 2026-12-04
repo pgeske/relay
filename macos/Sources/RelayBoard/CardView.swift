@@ -572,6 +572,7 @@ struct Spinner: View {
 struct StepButton: View {
     let step: BoardAction
     let target: ActionTarget
+    var onAction: (() -> Void)? = nil
 
     @Environment(BoardModel.self) private var model
     @State private var clicks = 0
@@ -580,6 +581,7 @@ struct StepButton: View {
         let sending = model.isSending(step, on: target)
         Button {
             clicks += 1
+            onAction?()
             model.request(step, on: target)
         } label: {
             HStack(spacing: 6) {
@@ -602,6 +604,7 @@ struct StepButton: View {
 struct SecondaryStepButton: View {
     let step: BoardAction
     let target: ActionTarget
+    var onAction: (() -> Void)? = nil
 
     @Environment(BoardModel.self) private var model
     @State private var hovering = false
@@ -609,7 +612,10 @@ struct SecondaryStepButton: View {
     var body: some View {
         let sending = model.isSending(step, on: target)
         let shape = RoundedRectangle(cornerRadius: StepMetrics.radius, style: .continuous)
-        Button { model.request(step, on: target) } label: {
+        Button {
+            onAction?()
+            model.request(step, on: target)
+        } label: {
             HStack(spacing: 5) {
                 if sending { Spinner() } else { Image(systemName: step.symbol) }
                 Text(step.label)
