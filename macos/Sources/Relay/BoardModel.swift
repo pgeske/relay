@@ -56,6 +56,8 @@ final class BoardModel {
     private var removed: Set<String> = []
 
     let client = BoardClient(server: .fromEnvironment())
+    /// Embedded libghostty terminal attached to relay's tmux session.
+    let terminal = SessionsTerminalController()
     /// The sidebar's pick: which view the window shows.
     var section: SidebarItem? = .tasks
     private var streamLoop: Task<Void, Never>?
@@ -352,6 +354,12 @@ final class BoardModel {
         NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
     }
 
+    /// Switches the window to the embedded Sessions terminal and gives it keyboard focus.
+    func showSessions() {
+        section = .sessions
+        terminal.setVisible(true)
+    }
+
     private func run(_ action: BoardAction, on target: ActionTarget) async {
         let key = "\(target.key) \(action.action)"
         guard !sending.contains(key) else { return }
@@ -363,8 +371,22 @@ final class BoardModel {
             if action.action == "approve-plan", case .task(let id) = target {
                 plan = taskColumns.lazy.flatMap(\.cards).first { $0.id == id }?.plan?.revision
             }
-            let result = try await client.perform(action.action, on: target, plan: plan)
-            toast = Toast(message: result.message, failed: !result.ok)
+            let opensInline = ["open", "open-session", "resume", "send-back"].contains(action.action)
+            let result = try await client.perform(
+                action.action,
+                on: target,
+                plan: plan,
+                focusTerminal: opensInline ? false : nil
+            )
+            let openedSession = result.ok && (result.openedSession || ["open", "open-session"].contains(action.action))
+            if openedSession {
+                showSessions()
+                if !["open", "open-session"].contains(action.action) {
+                    toast = Toast(message: result.message, failed: false)
+                }
+            } else {
+                toast = Toast(message: result.message, failed: !result.ok)
+            }
             if result.ok, ["ship", "done"].contains(action.action), case .task = target {
                 celebrate()
             }

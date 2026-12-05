@@ -347,14 +347,14 @@ async function routeBoard(req: IncomingMessage, res: ServerResponse, url: URL, r
     return;
   }
   if (req.method !== "POST") throw new HttpError(405, "method not allowed");
-  let pr: string;
+  let actionBody: { pr: string; focusTerminal?: boolean };
   try {
-    pr = await readActionBody(req);
+    actionBody = await readActionBody(req);
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : "bad request");
   }
-  const result = await runBoardAction(rest[1], pr);
-  sendJson(res, result.status, result.status < 300 ? { message: result.message } : { error: result.message });
+  const result = await runBoardAction(rest[1], actionBody.pr, { focusTerminal: actionBody.focusTerminal });
+  sendJson(res, result.status, result.status < 300 ? { message: result.message, ...(result.openedSession ? { openedSession: true } : {}) } : { error: result.message });
 }
 
 async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: string[]): Promise<void> {
@@ -380,8 +380,9 @@ async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: strin
         session: typeof body.session === "string" ? body.session : undefined,
         plan: typeof body.plan === "string" ? body.plan : undefined,
         title: typeof body.title === "string" ? body.title : undefined,
+        focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
       });
-  sendJson(res, result.status, result.status < 300 ? { message: result.message } : { error: result.message });
+  sendJson(res, result.status, result.status < 300 ? { message: result.message, ...(result.openedSession ? { openedSession: true } : {}) } : { error: result.message });
 }
 
 async function route(

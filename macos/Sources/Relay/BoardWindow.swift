@@ -3,6 +3,7 @@ import SwiftUI
 
 enum SidebarItem: Hashable {
     case tasks
+    case sessions
     case all
     case lane(String)
 }
@@ -23,7 +24,7 @@ struct BoardWindow: View {
         // Text without a font of its own, like sidebar rows, follows the zoom too.
         .font(.zoomed(.body))
         .navigationTitle("Relay")
-        .navigationSubtitle(status)
+        .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { model.composing = true } label: {
@@ -66,10 +67,38 @@ struct BoardWindow: View {
             // The app may have come to the front before the window listened for it.
             if NSApp.isActive { model.startedLooking() }
         }
+        // Keep the embedded terminal's rendering and focus aligned with the active view and modal sheets.
+        .onChange(of: model.section) { _, next in
+            model.terminal.setVisible(next == .sessions, focus: !hasModalOverlay)
+        }
+        .onChange(of: hasModalOverlay) { _, presenting in
+            guard model.section == .sessions else { return }
+            if presenting {
+                model.terminal.resignFocusIfNeeded()
+            } else {
+                model.terminal.focus()
+            }
+        }
         // Tasks says what moved since you last looked away.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.startedLooking() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.startedLooking()
+            if model.section == .sessions && !hasModalOverlay {
+                model.terminal.focus()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.stoppedLooking() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.stoppedLooking() }
+    }
+
+    private var hasModalOverlay: Bool {
+        model.composing || model.editingDependencies != nil || model.renamingTask != nil || model.confirming != nil
+    }
+
+    private var subtitle: String {
+        if model.section == .sessions {
+            return model.terminal.title.isEmpty ? "Sessions" : model.terminal.title
+        }
+        return status
     }
 
     private var zoom: CGFloat { Zoom.shared.scale }
@@ -103,6 +132,8 @@ private struct Sidebar: View {
                 Label("Tasks", systemImage: "checklist")
                     .badge(model.tasksWaitingOnYou)
                     .tag(SidebarItem.tasks)
+                Label("Sessions", systemImage: "terminal")
+                    .tag(SidebarItem.sessions)
             }
             Section("Pull Requests") {
                 Label("All Lanes", systemImage: "rectangle.grid.1x2")
@@ -148,16 +179,34 @@ private struct BoardContent: View {
 
     var body: some View {
         let theme = ThemeStore.shared.current
-        Group {
-            switch selection {
-            case .tasks:
-                tasksContent
-            case .all, .lane:
-                pullRequestsContent
+        let showingSessions = selection == .sessions
+        ZStack {
+            if !showingSessions {
+                Group {
+                    switch selection {
+                    case .tasks, .sessions:
+                        tasksContent
+                    case .all, .lane:
+                        pullRequestsContent
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.isCustom ? theme.canvasBackground : .clear, ignoresSafeAreaEdges: .all)
+            }
+
+            if model.terminal.hasStarted {
+                SessionsTerminalView(terminal: model.terminal)
+                    .opacity(showingSessions ? 1 : 0)
+                    .allowsHitTesting(showingSessions)
+                    .accessibilityHidden(!showingSessions)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.isCustom ? theme.canvasBackground : .clear, ignoresSafeAreaEdges: .all)
+        .onAppear {
+            if showingSessions {
+                model.terminal.setVisible(true)
+            }
+        }
     }
 
     /// Tasks don't need GitHub: they show whenever relay's server answers.

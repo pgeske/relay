@@ -23,6 +23,13 @@ struct RelayApp: App {
                     .keyboardShortcut("n")
             }
             CommandGroup(before: .toolbar) {
+                Button("Tasks") { model.section = .tasks }
+                    .keyboardShortcut("1")
+                Button("Sessions") { model.showSessions() }
+                    .keyboardShortcut("2")
+                Button("Pull Requests") { model.section = .all }
+                    .keyboardShortcut("3")
+                Divider()
                 Button("Refresh") { model.refreshNow() }
                     .keyboardShortcut("r")
                 Divider()
