@@ -197,10 +197,10 @@ private struct UpNextSection: View {
                 }
                 .padding(.horizontal, 12 * space)
                 .padding(.vertical, 10 * space)
-                .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
+                .background(ThemeStore.shared.current.cardBackground, in: .rect(cornerRadius: 12, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                        .strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1)
                 }
             }
         }
@@ -283,7 +283,7 @@ private struct UpNextLead: View {
             }
         }
         .padding(14 * space)
-        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
+        .background(ThemeStore.shared.current.cardBackground, in: .rect(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.boardOrange.opacity(0.55), lineWidth: 1.5)
         }
@@ -501,7 +501,7 @@ private struct OverviewRow: View {
         .lineLimit(1)
         .padding(.horizontal, 12 * space)
         .padding(.vertical, 8 * space)
-        .background(Color.primary.opacity(hovering ? 0.05 : 0))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear)
         .contentShape(.rect)
         .onTapGesture {
             if let session = card.session {
@@ -552,7 +552,7 @@ private struct ShippedSection: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 7 * space)
                         .padding(.vertical, 2 * space)
-                        .background(Color.primary.opacity(0.07), in: .capsule)
+                        .background(ThemeStore.shared.current.chipBackground, in: .capsule)
                     Image(systemName: "chevron.right")
                         .font(.zoomed(size: 10, weight: .semibold))
                         .foregroundStyle(.tertiary)

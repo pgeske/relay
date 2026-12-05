@@ -45,6 +45,7 @@ struct DetailPopover: View {
         }
         .padding(16)
         .frame(width: 460 * Zoom.shared.scale)
+        .relayTheme(.presented)
     }
 
     /// Agents write a little Markdown (code spans, bold, links); line breaks are theirs too.

@@ -47,12 +47,13 @@ struct CardView: View {
         .padding(12)
         .background {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
+                .fill(ThemeStore.shared.current.cardBackground)
                 .shadow(color: .black.opacity(hovering ? 0.14 : 0.06), radius: hovering ? 6 : 2, y: hovering ? 3 : 1)
         }
         .overlay {
+            let theme = ThemeStore.shared.current
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(hovering ? 0.14 : 0.07), lineWidth: 1)
+                .strokeBorder(hovering ? theme.cardHoverBorder : theme.cardBorder, lineWidth: 1)
         }
         // A PR that's part of a task wears the task's color down its edge, like the task's own card.
         .overlay(alignment: .leading) {
@@ -138,7 +139,7 @@ struct TicketChip: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 4))
+            .background(ThemeStore.shared.current.chipBackground, in: .rect(cornerRadius: 4))
             .help("Ticket \(ticket)")
     }
 }
@@ -236,7 +237,7 @@ private struct RowValue: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 1)
-        .background(Color.primary.opacity(hovering && row.action == nil ? 0.07 : 0), in: .rect(cornerRadius: 5))
+        .background(hovering && row.action == nil ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 5))
         .padding(.horizontal, -4)
         .contentShape(.rect)
     }
@@ -280,7 +281,7 @@ private struct RowItems: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
         .padding(.vertical, 1)
-        .background(Color.primary.opacity(hovering ? 0.07 : 0), in: .rect(cornerRadius: 5))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 5))
         .padding(.horizontal, -4)
         // In line with the lines' text, past their dots.
         .padding(.leading, 9 * Zoom.shared.scale + 5)
@@ -338,7 +339,7 @@ private struct ItemLine: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 1)
-        .background(Color.primary.opacity(hovering ? 0.07 : 0), in: .rect(cornerRadius: 5))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 5))
         .padding(.horizontal, -4)
         .contentShape(.rect)
     }
@@ -375,6 +376,7 @@ private struct ItemsPopover: View {
         }
         .padding(14)
         .frame(minWidth: 220 * Zoom.shared.scale, alignment: .leading)
+        .relayTheme(.presented)
     }
 }
 
@@ -449,7 +451,7 @@ struct CardMenu<Items: View>: View {
                 .font(.zoomed(size: 12, weight: .semibold))
                 .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 .frame(width: 26 * scale, height: 20 * scale)
-                .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6 * scale))
+                .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 6 * scale))
                 .contentShape(.rect)
         }
         .menuStyle(.button)
@@ -499,7 +501,7 @@ private struct SessionLine: View {
         .foregroundStyle(.primary.opacity(0.85))
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 6))
         .padding(.horizontal, -6)
         .contentShape(.rect)
     }
@@ -626,8 +628,8 @@ struct SecondaryStepButton: View {
             .padding(.horizontal, 10)
             .frame(minHeight: StepMetrics.height)
             .foregroundStyle(.primary.opacity(0.8))
-            .background(shape.fill(Color.primary.opacity(hovering ? 0.11 : 0.06)))
-            .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            .background(shape.fill(hovering ? ThemeStore.shared.current.hoverFill : ThemeStore.shared.current.subtleSurface))
+            .overlay(shape.strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1))
             .contentShape(shape)
         }
         .buttonStyle(.plain)

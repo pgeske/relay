@@ -2,26 +2,17 @@ import AppKit
 import SwiftUI
 
 extension Color {
-    /// A color with its own shade for light and dark mode, readable as text on a faint fill of itself.
-    fileprivate static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        func rgb(_ hex: UInt32) -> NSColor {
-            NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-        }
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? rgb(dark) : rgb(light)
-        })
-    }
-
-    static let boardGreen = adaptive(light: 0x1A7F37, dark: 0x3FB950)
-    static let boardRed = adaptive(light: 0xCF222E, dark: 0xFF6B63)
-    static let boardAmber = adaptive(light: 0x9A6700, dark: 0xE3B341)
-    static let boardOrange = adaptive(light: 0xBC4C00, dark: 0xFF9F43)
-    static let boardBlue = adaptive(light: 0x0969DA, dark: 0x58A6FF)
-    static let boardPurple = adaptive(light: 0x8250DF, dark: 0xBC8CFF)
+    @MainActor static var boardGreen: Color { ThemeStore.shared.current.green }
+    @MainActor static var boardRed: Color { ThemeStore.shared.current.red }
+    @MainActor static var boardAmber: Color { ThemeStore.shared.current.amber }
+    @MainActor static var boardOrange: Color { ThemeStore.shared.current.orange }
+    @MainActor static var boardBlue: Color { ThemeStore.shared.current.blue }
+    @MainActor static var boardPurple: Color { ThemeStore.shared.current.purple }
+    @MainActor static var boardIndigo: Color { ThemeStore.shared.current.indigo }
 }
 
 extension Tone {
-    var color: Color {
+    @MainActor var color: Color {
         switch self {
         case .ok: .boardGreen
         case .bad: .boardRed
@@ -47,7 +38,7 @@ extension Lane {
         }
     }
 
-    var tint: Color {
+    @MainActor var tint: Color {
         switch id {
         case "draft": .gray
         case "agent-review": .boardPurple
@@ -55,7 +46,7 @@ extension Lane {
         case "human-review": .boardBlue
         case "approved-blocked": .boardOrange
         case "ready": .boardGreen
-        case "merged": .indigo
+        case "merged": .boardIndigo
         default: .secondary
         }
     }
@@ -63,7 +54,7 @@ extension Lane {
 
 extension Tone {
     /// A value's text in its tone; neutral tones read as secondary text.
-    var textStyle: AnyShapeStyle {
+    @MainActor var textStyle: AnyShapeStyle {
         self == .muted || self == .ghost ? AnyShapeStyle(.secondary) : AnyShapeStyle(color)
     }
 }
@@ -115,7 +106,7 @@ extension BoardAction {
     }
 
     /// A step's button color: its lane's, or a warning once its request stopped without a result.
-    var tint: Color {
+    @MainActor var tint: Color {
         if stalled == true { return .boardOrange }
         return switch action {
         case "review": .boardPurple
@@ -130,7 +121,7 @@ extension BoardAction {
 extension Turn {
     /// Orange when it's your move, purple while the agent works, amber when it's time to bump people,
     /// blue while waiting on people (<24h), gray while on hold or parked.
-    var tint: Color {
+    @MainActor var tint: Color {
         switch id {
         case "you": .boardOrange
         case "agent": .boardPurple
@@ -166,7 +157,7 @@ extension Turn {
 }
 
 /// A task's color, by the hue the server gave it, so its card and its PRs' chips match.
-func taskColor(_ hue: Int) -> Color {
-    let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .green, .indigo, .brown]
+@MainActor func taskColor(_ hue: Int) -> Color {
+    let palette = ThemeStore.shared.current.taskHues
     return palette[((hue % palette.count) + palette.count) % palette.count]
 }

@@ -52,11 +52,12 @@ struct SectionInfo {
 
 extension View {
     /// A section's cards in their box: tinted when the section is waiting on you.
-    func sectionBox(lit: Bool, tint: Color) -> some View {
-        padding(8)
+    @MainActor func sectionBox(lit: Bool, tint: Color) -> some View {
+        let theme = ThemeStore.shared.current
+        return padding(8)
             .background {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(lit ? AnyShapeStyle(tint.opacity(0.08)) : AnyShapeStyle(.quinary))
+                    .fill(lit ? AnyShapeStyle(tint.opacity(0.08)) : theme.sectionFill)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
@@ -107,7 +108,7 @@ struct SectionHeader: View {
         }
         .buttonStyle(.plain)
         .disabled(empty)
-        .background(.background)
+        .background(ThemeStore.shared.current.isCustom ? AnyShapeStyle(ThemeStore.shared.current.canvasBackground) : AnyShapeStyle(.background))
         .help(empty ? section.hint : folded ? "Show \(section.title)" : "Fold \(section.title)")
     }
 
@@ -229,10 +230,10 @@ private struct MergedList: View {
                 MergedRow(card: card)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
+        .background(ThemeStore.shared.current.cardBackground, in: .rect(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                .strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1)
         }
         .clipShape(.rect(cornerRadius: 12, style: .continuous))
     }
@@ -271,7 +272,7 @@ private struct MergedRow: View {
         .lineLimit(1)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.primary.opacity(hovering ? 0.05 : 0))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear)
         .contentShape(.rect)
         .onTapGesture { openURL(card.url) }
         .onHover { hovering = $0 }
@@ -289,7 +290,7 @@ struct SectionCount: View {
         Text("\(section.count)")
             .font(.zoomed(.caption).weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(section.lit ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .foregroundStyle(section.lit ? AnyShapeStyle(ThemeStore.shared.current.accentForeground) : AnyShapeStyle(.secondary))
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(section.lit ? AnyShapeStyle(section.tint) : AnyShapeStyle(.quaternary), in: .capsule)
@@ -300,7 +301,7 @@ private extension Lane {
     /// A lane waiting on you that holds anything.
     var lit: Bool { hot && !cards.isEmpty }
 
-    var section: SectionInfo {
+    @MainActor var section: SectionInfo {
         SectionInfo(title: title, hint: hint, symbol: symbol, tint: tint, count: cards.count, lit: lit)
     }
 }

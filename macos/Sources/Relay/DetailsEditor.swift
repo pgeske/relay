@@ -63,6 +63,7 @@ struct DetailsEditor: NSViewRepresentable {
     var focusTrigger = 0
     /// False while a submission or transcription is locking the composer.
     var isEditable = true
+    var theme: AppTheme = ThemeStore.shared.current
     let onSubmit: () -> Void
     var onCancel: () -> Void = {}
     let onScreenshots: ([Screenshot]) -> Void
@@ -103,6 +104,13 @@ struct DetailsEditor: NSViewRepresentable {
         if textView.placeholder != placeholder {
             textView.placeholder = placeholder
         }
+        if context.coordinator.lastTheme != theme {
+            context.coordinator.lastTheme = theme
+            textView.placeholderColor = theme.nsPlaceholderColor
+            textView.textColor = theme.nsTextColor
+            textView.typingAttributes[.foregroundColor] = theme.nsTextColor
+            textView.insertionPointColor = theme.nsInsertionPointColor
+        }
         let font = NSFont.systemFont(ofSize: BoardTextStyle.body.rawValue * Zoom.shared.scale)
         if textView.font != font {
             textView.font = font
@@ -111,7 +119,7 @@ struct DetailsEditor: NSViewRepresentable {
         if textView.string != text {
             let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
             textView.breakUndoCoalescing()
-            if textView.shouldChangeText(in: fullRange, replacementString: text) {
+            if textView.isEditable, textView.shouldChangeText(in: fullRange, replacementString: text) {
                 textView.replaceCharacters(in: fullRange, with: text)
                 textView.didChangeText()
             } else {
@@ -133,6 +141,7 @@ struct DetailsEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: DetailsEditor
         var lastFocusTrigger = 0
+        var lastTheme: AppTheme?
 
         init(parent: DetailsEditor) { self.parent = parent }
 
@@ -151,6 +160,7 @@ final class ScreenshotTextView: NSTextView {
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
     var placeholder = "" { didSet { needsDisplay = true } }
+    var placeholderColor: NSColor = .placeholderTextColor { didSet { needsDisplay = true } }
 
     /// A plain-text view turns Paste off when the clipboard holds only an image, so ⌘V would never reach `paste`.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -212,6 +222,6 @@ final class ScreenshotTextView: NSTextView {
         // Wrapped to the text's width, so a long placeholder runs onto more lines instead of off the edge.
         let inset = textContainer?.lineFragmentPadding ?? 0
         let rect = NSRect(x: textContainerOrigin.x + inset, y: textContainerOrigin.y, width: bounds.width - textContainerOrigin.x - 2 * inset, height: bounds.height)
-        (placeholder as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
+        (placeholder as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: placeholderColor])
     }
 }

@@ -14,6 +14,7 @@ struct RelayApp: App {
             BoardWindow()
                 .environment(model)
                 .frame(minWidth: 520, minHeight: 520)
+                .relayTheme(.window)
         }
         .defaultSize(width: 1720, height: 980)
         .commands {
@@ -36,10 +37,18 @@ struct RelayApp: App {
                 Divider()
             }
         }
+        Settings {
+            SettingsView()
+                .relayTheme(.window)
+        }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        ThemeStore.shared.applyAppAppearance()
+    }
+
     /// The board is the app's one window: closing it quits.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
