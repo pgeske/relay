@@ -365,8 +365,7 @@ final class BoardModel {
             }
             let result = try await client.perform(action.action, on: target, plan: plan)
             // Opening a session already brings the terminal forward; only toast if it failed or couldn't raise it.
-            let silent = result.silent ?? ["open", "open-session"].contains(action.action)
-            if !result.ok || !silent {
+            if !result.ok || !result.silent {
                 toast = Toast(message: result.message, failed: !result.ok)
             }
             if result.ok, ["ship", "done"].contains(action.action), case .task = target {

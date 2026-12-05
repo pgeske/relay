@@ -39,8 +39,8 @@ struct ActionResult: Sendable {
     var ok: Bool
     var status: Int
     var message: String
-    /// Whether the server considers the action's feedback already visible (nil from older servers).
-    var silent: Bool?
+    /// Whether the server confirmed the action's feedback is already visible (e.g. terminal raised).
+    var silent = false
 }
 
 struct BoardClient: Sendable {
@@ -161,7 +161,7 @@ struct BoardClient: Sendable {
         let ok = (200..<300).contains(response.statusCode)
         let fallback = ok ? "Done" : "Something went wrong (HTTP \(response.statusCode))"
         let reply = Self.reply(in: data)
-        return ActionResult(ok: ok, status: response.statusCode, message: reply?.message ?? reply?.error ?? fallback, silent: reply?.silent)
+        return ActionResult(ok: ok, status: response.statusCode, message: reply?.message ?? reply?.error ?? fallback, silent: reply?.silent ?? false)
     }
 
     func send(_ path: String, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {

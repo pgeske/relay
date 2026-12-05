@@ -113,7 +113,7 @@ const TRACK_PROMPT =
 interface SessionPlace {
   sessionFile: string;
   name: string;
-  live: { paneId: string; windowId: string; status: SessionStatus } | null;
+  live: { paneId: string; windowId: string; sessionName?: string; status: SessionStatus } | null;
 }
 
 /** omp starts session titles with a nerd-font icon, which messages can't show. */
@@ -127,7 +127,7 @@ function describe(sessionFile: string, live: Map<string, Pane>): SessionPlace {
   return {
     sessionFile,
     name: sessionName(paneState?.title || readSessionHeader(sessionFile).title),
-    live: pane && paneState ? { paneId: pane.paneId, windowId: pane.windowId, status: paneState.status } : null,
+    live: pane && paneState ? { paneId: pane.paneId, windowId: pane.windowId, sessionName: pane.sessionName, status: paneState.status } : null,
   };
 }
 
@@ -152,7 +152,9 @@ function sessionsOfTask(taskId: number, live: Map<string, Pane>): TaskSessionLin
  */
 function taskSession(taskId: number, live: Map<string, Pane>, onTaskOnly: boolean): SessionPlace | null {
   const primary = primarySession(sessionsOfTask(taskId, live).filter((session) => session.onTask || !onTaskOnly));
-  return primary ? { sessionFile: primary.sessionFile, name: sessionName(primary.title), live: primary.live } : null;
+  if (!primary) return null;
+  const session = primary.live ? { ...primary.live, sessionName: live.get(primary.sessionFile)?.sessionName } : null;
+  return { sessionFile: primary.sessionFile, name: sessionName(primary.title), live: session };
 }
 
 /**

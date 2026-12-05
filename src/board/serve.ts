@@ -247,13 +247,13 @@ function isBoardAction(action: string): action is BoardAction {
   return (BOARD_ACTIONS as readonly string[]).includes(action);
 }
 
-/** Reopens a closed session in a new relay tab, returning its pane; `focus` switches relay to it. */
-export async function reopen(sessionFile: string, focus: boolean): Promise<string> {
+/** Reopens a closed session in a new relay tab, returning its pane and tmux session; `focus` switches relay to it. */
+export async function reopen(sessionFile: string, focus: boolean): Promise<{ paneId: string; sessionName: string }> {
   const tmuxSession = await mainSessionName();
   if (!tmuxSession) throw new ActionError(409, "relay isn't running; open it with `relay` first");
   const paneId = await newWindow(tmuxSession, readSessionHeader(sessionFile).cwd ?? homedir(), ["--resume", sessionFile]);
   if (focus) await selectWindow(paneId);
-  return paneId;
+  return { paneId, sessionName: tmuxSession };
 }
 
 /**
@@ -328,7 +328,7 @@ export async function promptSession(sessionFile: string, live: { paneId: string;
   if (live?.status === "asking") throw new ActionError(409, `"${name}" is waiting on your answer to its question. Answer it first.`);
   let paneId = live?.paneId;
   if (!paneId) {
-    paneId = await reopen(sessionFile, false);
+    paneId = (await reopen(sessionFile, false)).paneId;
     await waitUntilReady(paneId);
   }
   await pasteText(paneId, prompt);
@@ -337,26 +337,31 @@ export async function promptSession(sessionFile: string, live: { paneId: string;
 
 export interface ShowSessionDeps {
   selectWindow?: (windowId: string) => Promise<void>;
-  reopen?: (sessionFile: string, focus: boolean) => Promise<string>;
-  bringToFront?: () => Promise<boolean>;
+  reopen?: (sessionFile: string, focus: boolean) => Promise<{ paneId: string; sessionName: string }>;
+  bringToFront?: (sessionName?: string) => Promise<boolean>;
 }
 
 /** Shows a session in your terminal: switches relay to its tab, or reopens it in a new one. */
 export async function showSession(
   sessionFile: string,
-  live: { windowId: string } | null,
+  live: { windowId: string; sessionName?: string } | null,
   name: string,
   deps: ShowSessionDeps = {},
 ): Promise<BoardActionResult> {
-  if (live) await (deps.selectWindow ?? selectWindow)(live.windowId);
-  else await (deps.reopen ?? reopen)(sessionFile, true);
+  let tmuxSession: string | undefined;
+  if (live) {
+    await (deps.selectWindow ?? selectWindow)(live.windowId);
+    tmuxSession = live.sessionName;
+  } else {
+    tmuxSession = (await (deps.reopen ?? reopen)(sessionFile, true)).sessionName;
+  }
   // The tab already switched, so a terminal we can't raise only costs you an app switch.
-  const raised = await (deps.bringToFront ?? bringRelayTerminalToFront)().catch((error) => {
+  const raised = await (deps.bringToFront ?? bringRelayTerminalToFront)(tmuxSession).catch((error) => {
     console.error(`relay board: couldn't bring the terminal forward: ${error}`);
     return false;
   });
   const base = live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
-  const message = raised ? base : `${base} — switch to your terminal to see it`;
+  const message = raised ? base : `${base} — switch to your terminal; if Relay isn't open there, run \`relay\` to attach`;
   return { status: 200, message, silent: raised };
 }
 
@@ -402,12 +407,16 @@ export async function runBoardAction(action: string, prRef: string): Promise<Boa
     db.close();
   }
   if (!owner) return { status: 404, message: `no omp session is in charge of ${repo}#${number}` };
-  const card = describeOwner(owner, await liveSessions());
+  const live = await liveSessions();
+  const card = describeOwner(owner, live);
   const name = card.title || "the session";
   if (!card.live && !existsSync(owner.sessionFile)) return { status: 410, message: `"${name}" no longer exists` };
 
   try {
-    if (action === "open") return await showSession(owner.sessionFile, card.live, name);
+    if (action === "open") {
+      const pane = live.get(owner.sessionFile);
+      return await showSession(owner.sessionFile, pane ? { windowId: pane.windowId, sessionName: pane.sessionName } : null, name);
+    }
     if (action === "refresh") {
       if (card.live?.status === "working") {
         const message = `"${name}" is working, so relay read its session: ${await refreshWorkingSession(owner.sessionFile)}`;
