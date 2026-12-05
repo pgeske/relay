@@ -6,7 +6,10 @@ struct ConfettiBurst: View {
     static let duration: TimeInterval = 3.2
 
     @State private var started = Date.now
-    @State private var pieces = (0..<160).map { Piece(fromLeft: $0.isMultiple(of: 2)) }
+    @State private var pieces: [Piece] = {
+        let colors: [Color] = [.boardGreen, .boardBlue, .boardPurple, .boardAmber, .boardOrange, .boardRed]
+        return (0..<160).map { Piece(fromLeft: $0.isMultiple(of: 2), color: colors.randomElement()!) }
+    }()
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -45,7 +48,7 @@ struct ConfettiBurst: View {
         let across = Double.random(in: 0.12...0.6)
         let up = Double.random(in: 0.45...0.95)
         let size = CGSize(width: .random(in: 5...9), height: .random(in: 8...14))
-        let color = [Color.boardGreen, .boardBlue, .boardPurple, .boardAmber, .boardOrange, .boardRed].randomElement()!
+        let color: Color
         let spin = Double.random(in: -6...6)
         let flip = Double.random(in: 4...11)
         let sway = Double.random(in: 2...5)

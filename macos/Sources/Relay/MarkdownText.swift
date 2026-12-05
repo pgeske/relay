@@ -50,7 +50,7 @@ struct MarkdownBlock {
         return 10
     }
 
-    static func parse(_ text: String) -> [MarkdownBlock] {
+    @MainActor static func parse(_ text: String) -> [MarkdownBlock] {
         guard let parsed = try? AttributedString(markdown: keepingLineBreaks(text), options: .init(interpretedSyntax: .full)) else {
             return [MarkdownBlock(kind: .paragraph, content: AttributedString(text))]
         }
@@ -61,7 +61,7 @@ struct MarkdownBlock {
         for run in parsed.runs {
             var piece = AttributedString(parsed[run.range])
             if run.inlinePresentationIntent?.contains(.code) == true {
-                piece.backgroundColor = Color.primary.opacity(0.08)
+                piece.backgroundColor = ThemeStore.shared.current.codeBackground
             }
             let intent = run.presentationIntent
             // Runs of one block share its intent; a new intent starts the next block.
@@ -205,7 +205,7 @@ private struct MarkdownBlockView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(10 * scale)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 6))
+                .background(ThemeStore.shared.current.codeBackground, in: .rect(cornerRadius: 6))
         case .table(let rows):
             let columns = rows.map(\.count).max() ?? 0
             TableLayout(columns: columns, horizontalSpacing: 14 * scale, verticalSpacing: 5 * scale) {

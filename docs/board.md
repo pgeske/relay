@@ -6,7 +6,7 @@ The full reference for **Relay**, the macOS app for your tasks and pull requests
 relay board          # or prefix B inside relay
 ```
 
-Relay is a macOS app (macOS 26 or newer) that relay's installer puts in `~/Applications` and `relay update` keeps on the same version as relay. The app reads the board from relay's server (`relay server install`); when the server isn't running, it says so and shows the command that starts it. Every refresh asks GitHub fresh. The app refreshes every minute, or every 10 seconds while a session is on one of the board's requests so a finished step shows soon, and whenever you press ⌘R; it holds off while a confirmation is open or a button is working. Elsewhere, read the board with `relay board --json` and `relay task --json`.
+Relay is a macOS app (macOS 26 or newer) that relay's installer puts in `~/Applications` and `relay update` keeps on the same version as relay. The app reads the board from relay's server (`relay server install`); when the server isn't running, it says so and shows the command that starts it. Every refresh asks GitHub fresh. The app refreshes every minute, or every 10 seconds while a session is on one of the board's requests so a finished step shows soon, and whenever you press ⌘R; it holds off while a confirmation is open or a button is working. Press ⌘, (or click the gear in the toolbar) to open Settings and switch color themes—System, Catppuccin (Frappé, Mocha, Macchiato, Latte), and other popular dark and light themes—or adjust text size. Elsewhere, read the board with `relay board --json` and `relay task --json`.
 
 ## Tasks
 

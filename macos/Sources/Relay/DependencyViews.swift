@@ -111,9 +111,11 @@ struct DependencySheet: View {
                 }
             }
             .listStyle(.inset)
+            .scrollContentBackground(ThemeStore.shared.current.isCustom ? .hidden : .automatic)
+            .background(ThemeStore.shared.current.isCustom ? ThemeStore.shared.current.cardBackground : .clear, in: .rect(cornerRadius: 8))
             .disabled(sending)
             HStack {
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(Color.boardRed) }
                 Spacer()
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }

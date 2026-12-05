@@ -29,10 +29,10 @@ struct UntrackedStrip: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10 * space)
                 .padding(.vertical, 6 * space)
-                .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: 8, style: .continuous))
+                .background(ThemeStore.shared.current.subtleSurface, in: .rect(cornerRadius: 8, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                        .strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1)
                 }
                 .contentShape(.rect)
             }
@@ -282,7 +282,9 @@ struct NotePopover: View {
                         Button(step.label) { run(step) }
                     }
                     if let primary = steps.first {
-                        Button(primary.label) { run(primary) }.keyboardShortcut(.defaultAction)
+                        Button(primary.label) { run(primary) }
+                            .buttonStyle(StartButtonStyle())
+                            .keyboardShortcut(.defaultAction)
                     }
                 }
             }
@@ -290,6 +292,7 @@ struct NotePopover: View {
         .font(.zoomed(.body))
         .padding(16)
         .frame(width: 520 * Zoom.shared.scale)
+        .relayTheme(.presented)
     }
 
     private func run(_ step: BoardAction) {
@@ -336,7 +339,7 @@ private struct PRLine: View {
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(Color.primary.opacity(hovering ? 0.07 : 0), in: .rect(cornerRadius: 5))
+            .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 5))
             .padding(.horizontal, -4)
             .contentShape(.rect)
         }
@@ -380,7 +383,7 @@ private struct TaskSessionLine: View {
             .foregroundStyle(.primary.opacity(0.85))
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6))
+            .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 6))
             .padding(.horizontal, -6)
             .contentShape(.rect)
         }
@@ -406,7 +409,7 @@ struct DetailsButton: View {
                 .font(.zoomed(size: 12, weight: .regular))
                 .foregroundStyle(hovering ? AnyShapeStyle(.primary) : rowHovering ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                 .frame(width: 24 * scale, height: 20 * scale)
-                .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6 * scale))
+                .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 6 * scale))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -585,6 +588,7 @@ struct TaskDetailsPopover: View {
         .font(.zoomed(.subheadline))
         .padding(16)
         .frame(width: 460 * Zoom.shared.scale)
+        .relayTheme(.presented)
     }
 }
 
@@ -601,10 +605,10 @@ struct RowList<Rows: View>: View {
                 }
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 12, style: .continuous))
+        .background(ThemeStore.shared.current.cardBackground, in: .rect(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                .strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1)
         }
         .clipShape(.rect(cornerRadius: 12, style: .continuous))
     }
@@ -650,7 +654,7 @@ private struct UntrackedRow: View {
         .lineLimit(1)
         .padding(.horizontal, 12 * space)
         .padding(.vertical, 8 * space)
-        .background(Color.primary.opacity(hovering ? 0.05 : 0))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear)
         .contentShape(.rect)
         .onTapGesture { model.request(session.open, on: target) }
         .contextMenu { menuItems(target) }
@@ -690,7 +694,7 @@ struct DoneRow: View {
         .lineLimit(1)
         .padding(.horizontal, 12 * space)
         .padding(.vertical, 8 * space)
-        .background(Color.primary.opacity(hovering ? 0.05 : 0))
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear)
         .contentShape(.rect)
         .onTapGesture { showingDetails = true }
         .popover(isPresented: $showingDetails, arrowEdge: .bottom) { TaskDetailsPopover(card: card, isPresented: $showingDetails) }
@@ -1055,12 +1059,13 @@ private struct StartButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(.white)
+        let theme = ThemeStore.shared.current
+        return configuration.label
+            .foregroundStyle(theme.accentForeground)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(Color.accentColor.opacity(configuration.isPressed ? 0.8 : 1), in: .capsule)
-            .shadow(color: .accentColor.opacity(isEnabled ? 0.35 : 0), radius: 6, y: 2)
+            .background(theme.accent.opacity(configuration.isPressed ? 0.8 : 1), in: .capsule)
+            .shadow(color: theme.accent.opacity(isEnabled ? 0.35 : 0), radius: 6, y: 2)
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(.capsule)
     }
