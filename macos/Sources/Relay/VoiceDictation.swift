@@ -63,14 +63,6 @@ enum DictationFinishAction: Equatable {
     case insert
     case startTask
     case saveIdea
-
-    var statusLabel: String {
-        switch self {
-        case .insert: "Transcribing…"
-        case .startTask: "Transcribing & starting…"
-        case .saveIdea: "Transcribing & saving…"
-        }
-    }
 }
 
 enum DictationPhase: Equatable {
@@ -649,12 +641,13 @@ struct VoiceDictationControl: View {
 
     var body: some View {
         switch dictation.phase {
-        case .idle:
+        case .idle, .transcribing(.startTask), .transcribing(.saveIdea):
+            // Submit-triggered transcription shows its progress on the Start / Save button instead.
             idleButton
         case .recording:
             recordingPill
-        case .transcribing(let action):
-            transcribingPill(action: action)
+        case .transcribing(.insert):
+            transcribingPill
         }
     }
 
@@ -670,7 +663,7 @@ struct VoiceDictationControl: View {
             }
             .buttonStyle(.glass)
             .fixedSize()
-            .disabled(isDisabled || dictation.isRequestingPermission)
+            .disabled(isDisabled || dictation.isActive || dictation.isRequestingPermission)
             .keyboardShortcut("d", modifiers: [.command, .shift])
             .help("Dictate with Handy (⇧⌘D)")
         } else {
@@ -687,6 +680,7 @@ struct VoiceDictationControl: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
+            .disabled(isDisabled)
             .help("Voice dictation requires Handy — click for details")
             .popover(isPresented: $showingHandyPopover, arrowEdge: .top) {
                 HandyMissingPopover(
@@ -751,7 +745,7 @@ struct VoiceDictationControl: View {
         .fixedSize()
     }
 
-    private func transcribingPill(action: DictationFinishAction) -> some View {
+    private var transcribingPill: some View {
         HStack(spacing: 8) {
             Button {
                 dictation.cancel()
@@ -767,10 +761,9 @@ struct VoiceDictationControl: View {
             .keyboardShortcut(.cancelAction)
             .help("Cancel transcription (Esc)")
 
-            ProgressView()
-                .controlSize(.small)
+            ActivitySpinner(color: .secondary)
 
-            Text(action.statusLabel)
+            Text("Transcribing…")
                 .font(.zoomed(.callout).weight(.medium))
                 .foregroundStyle(.secondary)
         }

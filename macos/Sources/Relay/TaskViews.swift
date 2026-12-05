@@ -719,6 +719,61 @@ struct NewTaskSheet: View {
     @AppStorage("newTaskThinkingLevel") private var lastLevel = ""
     @State private var dictation = VoiceDictationController()
     @State private var editorFocusTrigger = 0
+    /// Non-nil from the instant task creation starts until it fails (or the sheet dismisses).
+    @State private var creatingStart: Bool?
+
+    /// Unifies voice transcription and server task creation into one continuous state on the
+    /// clicked submit button, so Start / Save as Idea never looks idle or jumps between spinners.
+    private enum SubmissionStage: Equatable {
+        case transcribing(start: Bool)
+        case creating(start: Bool)
+
+        var isStart: Bool {
+            switch self {
+            case .transcribing(let start), .creating(let start): start
+            }
+        }
+
+        var isTranscribing: Bool {
+            if case .transcribing = self { return true }
+            return false
+        }
+
+        var buttonLabel: String {
+            switch self {
+            case .transcribing: "Transcribing…"
+            case .creating(start: true): "Starting…"
+            case .creating(start: false): "Saving…"
+            }
+        }
+    }
+
+    private var submissionStage: SubmissionStage? {
+        switch dictation.phase {
+        case .transcribing(.startTask): return .transcribing(start: true)
+        case .transcribing(.saveIdea): return .transcribing(start: false)
+        case .idle, .recording, .transcribing(.insert): break
+        }
+        if let start = creatingStart { return .creating(start: start) }
+        return nil
+    }
+
+    private var isSubmitting: Bool { submissionStage != nil }
+
+    private var editorPlaceholder: String {
+        switch dictation.phase {
+        case .recording:
+            "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
+        case .transcribing(.startTask):
+            "Transcribing your voice to start the task…"
+        case .transcribing(.saveIdea):
+            "Transcribing your voice to save as an idea…"
+        case .transcribing(.insert):
+            "Transcribing your voice…"
+        case .idle:
+            "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too."
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -735,16 +790,16 @@ struct NewTaskSheet: View {
                 // No title to write: relay names the task from what you say here.
                 DetailsEditor(
                     text: $details,
-                    placeholder: dictation.isRecording
-                        ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
-                        : "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too.",
+                    placeholder: editorPlaceholder,
                     focusOnAppear: true,
                     focusTrigger: editorFocusTrigger,
+                    isEditable: !isSubmitting && !dictation.isTranscribing,
                     onSubmit: { submit(start: true) },
                     onCancel: {
                         if dictation.isActive {
                             dictation.cancel()
-                        } else {
+                            editorFocusTrigger += 1
+                        } else if !isSubmitting {
                             dismiss()
                         }
                     }
@@ -752,8 +807,15 @@ struct NewTaskSheet: View {
                     screenshots += pasted
                 }
                 .frame(minHeight: 200 * Zoom.shared.scale)
-                if !screenshots.isEmpty { screenshotStrip }
+                .opacity(isSubmitting ? 0.65 : 1)
+                if !screenshots.isEmpty {
+                    screenshotStrip
+                        .opacity(isSubmitting ? 0.65 : 1)
+                        .disabled(isSubmitting)
+                }
                 options
+                    .opacity(isSubmitting ? 0.65 : 1)
+                    .disabled(isSubmitting)
                 if let dictationError = dictation.error {
                     DictationErrorBanner(error: dictationError) {
                         dictation.error = nil
@@ -763,7 +825,8 @@ struct NewTaskSheet: View {
             .padding(.horizontal, 28)
             .padding(.top, 24)
             .padding(.bottom, 18)
-            Divider()
+            .animation(.easeOut(duration: 0.16), value: isSubmitting)
+            SheetProgressDivider(active: isSubmitting || dictation.isTranscribing)
             actions
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
@@ -811,42 +874,76 @@ struct NewTaskSheet: View {
 
     /// Voice dictation on the left, and its two ways in on the right: keep it as an idea, or start it.
     private var actions: some View {
-        HStack(spacing: 10) {
-            VoiceDictationControl(dictation: dictation, isDisabled: model.isCreating) {
+        let workingStart = submissionStage?.isStart == true
+        let workingSave = submissionStage?.isStart == false
+        return HStack(spacing: 10) {
+            VoiceDictationControl(dictation: dictation, isDisabled: isSubmitting || model.isCreating) {
                 stopAndInsert()
             }
             Spacer(minLength: 0)
-            if model.isCreating { ProgressView().controlSize(.small) }
-            Button { submit(start: false) } label: {
-                Label("Save as Idea", systemImage: "lightbulb")
-                    .font(.zoomed(.body).weight(.medium))
-                    .padding(.horizontal, 2)
+            if let stage = submissionStage, stage.isTranscribing {
+                Button("Cancel") {
+                    dictation.cancel()
+                    editorFocusTrigger += 1
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .keyboardShortcut(.cancelAction)
+                .help("Cancel transcription (Esc)")
             }
-            .buttonStyle(.glass)
-            .fixedSize()
-            .disabled(!canSubmit)
-            .help(dictation.isRecording ? "Stop recording, insert text, and save as an idea" : "Keep it in Ideas without starting a session")
+            if let stage = submissionStage, workingSave {
+                HStack(spacing: 7) {
+                    ActivitySpinner(color: ThemeStore.shared.current.accent)
+                    Text(stage.buttonLabel)
+                        .font(.zoomed(.body).weight(.medium))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .glassEffect(.regular, in: .capsule)
+                .fixedSize()
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(stage.buttonLabel)
+            } else if !workingStart {
+                Button { submit(start: false) } label: {
+                    Label("Save as Idea", systemImage: "lightbulb")
+                        .font(.zoomed(.body).weight(.medium))
+                        .padding(.horizontal, 2)
+                }
+                .buttonStyle(.glass)
+                .fixedSize()
+                .disabled(!canSubmit)
+                .help(dictation.isRecording ? "Stop recording, insert text, and save as an idea" : "Keep it in Ideas without starting a session")
+            }
             Button { submit(start: true) } label: {
-                HStack(spacing: 6) {
-                    Label("Start", systemImage: "play.fill")
-                        .font(.zoomed(.body).weight(.semibold))
-                    Text("⌘↩").font(.zoomed(.callout)).opacity(0.65)
+                HStack(spacing: workingStart ? 7 : 6) {
+                    if let stage = submissionStage, workingStart {
+                        ActivitySpinner(color: ThemeStore.shared.current.accentForeground)
+                        Text(stage.buttonLabel)
+                            .font(.zoomed(.body).weight(.semibold))
+                    } else {
+                        Label("Start", systemImage: "play.fill")
+                            .font(.zoomed(.body).weight(.semibold))
+                        Text("⌘↩").font(.zoomed(.callout)).opacity(0.65)
+                    }
                 }
                 .padding(.horizontal, 2)
             }
-            .buttonStyle(StartButtonStyle())
+            .buttonStyle(StartButtonStyle(isWorking: workingStart))
             .fixedSize()
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSubmit)
-            .help(dictation.isRecording ? "Stop recording, insert text, and start a session (⌘↩)" : "Open a session on it now (⌘↩)")
+            .help(workingStart
+                ? (submissionStage?.buttonLabel ?? "")
+                : (dictation.isRecording ? "Stop recording, insert text, and start a session (⌘↩)" : "Open a session on it now (⌘↩)"))
         }
         .lineLimit(1)
         .controlSize(.large)
-        .animation(.easeOut(duration: 0.16), value: dictation.phase)
     }
 
-    /// Only binds Esc when dictation is idle, so pressing Esc while recording discards the recording first.
+    /// Only binds Esc when nothing is in flight, so pressing Esc while recording or transcribing cancels that first.
     @ViewBuilder private var closeButton: some View {
+        let blocksEscape = dictation.isActive || isSubmitting
         let button = Button { dismiss() } label: {
             Image(systemName: "xmark")
                 .font(.zoomed(size: 10, weight: .bold))
@@ -856,9 +953,9 @@ struct NewTaskSheet: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .help(dictation.isActive ? "Close" : "Close (Esc)")
+        .help(blocksEscape ? "Close" : "Close (Esc)")
 
-        if dictation.isActive {
+        if blocksEscape {
             button
         } else {
             button.keyboardShortcut(.cancelAction)
@@ -873,7 +970,7 @@ struct NewTaskSheet: View {
     }
 
     private var canSubmit: Bool {
-        guard !model.isCreating, !dictation.isTranscribing else { return false }
+        guard !isSubmitting, !model.isCreating, !dictation.isTranscribing else { return false }
         return dictation.isRecording || !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -907,10 +1004,16 @@ struct NewTaskSheet: View {
     }
 
     private func createTask(details: String, start: Bool) {
+        creatingStart = start
         let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
         let task = NewTask(details: details, images: images, approvePlan: approvePlan, start: start, model: chosenModel, thinkingLevel: chosenLevel)
         Task {
-            if await model.create(task) { dismiss() }
+            if await model.create(task) {
+                dismiss()
+            } else {
+                creatingStart = nil
+                editorFocusTrigger += 1
+            }
         }
     }
 
@@ -1053,21 +1156,113 @@ private struct ChipToggleStyle: ToggleStyle {
     }
 }
 
-/// The sheet's main button: solid accent color that dims only while it can't be pressed. Glass's
-/// prominent style fades whenever the window isn't the active one, which made Start look disabled.
+/// The sheet's main button: solid accent color that dims only while unavailable (staying vivid
+/// while actively transcribing or starting). Glass's prominent style fades whenever the window
+/// isn't the active one, which made Start look disabled.
 private struct StartButtonStyle: ButtonStyle {
+    var isWorking = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let theme = ThemeStore.shared.current
+        let active = isEnabled || isWorking
         return configuration.label
             .foregroundStyle(theme.accentForeground)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(theme.accent.opacity(configuration.isPressed ? 0.8 : 1), in: .capsule)
-            .shadow(color: theme.accent.opacity(isEnabled ? 0.35 : 0), radius: 6, y: 2)
-            .opacity(isEnabled ? 1 : 0.4)
+            .background(theme.accent.opacity(configuration.isPressed && isEnabled ? 0.8 : 1), in: .capsule)
+            .shadow(color: theme.accent.opacity(active ? 0.35 : 0), radius: 6, y: 2)
+            .opacity(active ? 1 : 0.4)
             .contentShape(.capsule)
+    }
+}
+
+/// Smooth, zoom-aware spinning ring that stays crisp and high-contrast on tinted buttons in both
+/// light and dark mode. Driven by wall-clock time so it never stutters when its sibling label changes.
+struct ActivitySpinner: View {
+    var color: Color = .primary
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var zoom: CGFloat { Zoom.shared.scale }
+
+    var body: some View {
+        let size = 13 * zoom
+        let lineWidth = max(1.6, 1.8 * zoom)
+        if reduceMotion {
+            ZStack {
+                Circle()
+                    .stroke(color.opacity(0.24), lineWidth: lineWidth)
+                Circle()
+                    .trim(from: 0, to: 0.72)
+                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            }
+            .frame(width: size, height: size)
+        } else {
+            TimelineView(.animation) { context in
+                let angle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.85) / 0.85 * 360
+                ZStack {
+                    Circle()
+                        .stroke(color.opacity(0.24), lineWidth: lineWidth)
+                    Circle()
+                        .trim(from: 0, to: 0.72)
+                        .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                        .rotationEffect(.degrees(angle))
+                }
+                .frame(width: size, height: size)
+            }
+        }
+    }
+}
+
+/// Replaces the sheet's divider with a sleek animated accent sweep while transcription or task
+/// creation is in flight, keeping the sheet visually alive with zero vertical layout shift.
+private struct SheetProgressDivider: View {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let accent = ThemeStore.shared.current.accent
+        ZStack {
+            Divider()
+            if active {
+                if reduceMotion {
+                    accent.opacity(0.65)
+                        .frame(height: 2)
+                } else {
+                    TimelineView(.animation) { context in
+                        let cycle = 1.35
+                        let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
+                        let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+                        GeometryReader { geo in
+                            let barWidth = geo.size.width * 0.36
+                            let travel = geo.size.width + barWidth
+                            let offset = -barWidth + eased * travel
+                            ZStack(alignment: .leading) {
+                                accent.opacity(0.16)
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [
+                                                accent.opacity(0),
+                                                accent,
+                                                accent.opacity(0),
+                                            ],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: barWidth, height: 2)
+                                    .offset(x: offset)
+                            }
+                        }
+                        .frame(height: 2)
+                        .clipped()
+                    }
+                }
+            }
+        }
+        .frame(height: 2)
+        .animation(.easeInOut(duration: 0.2), value: active)
+        .accessibilityHidden(true)
     }
 }
 
