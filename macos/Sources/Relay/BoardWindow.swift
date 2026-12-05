@@ -39,10 +39,16 @@ struct BoardWindow: View {
                 }
                 .help("Refresh the board (⌘R)")
             }
+            ToolbarItem(placement: .primaryAction) {
+                SettingsLink {
+                    Label("Settings", systemImage: "gearshape")
+                }
+                .help("Settings (⌘,)")
+            }
         }
-        .sheet(isPresented: $model.composing) { NewTaskSheet() }
-        .sheet(item: $model.editingDependencies) { DependencySheet(card: $0) }
-        .sheet(item: $model.renamingTask) { RenameTaskSheet(card: $0) }
+        .sheet(isPresented: $model.composing) { NewTaskSheet().relayTheme(.presented) }
+        .sheet(item: $model.editingDependencies) { DependencySheet(card: $0).relayTheme(.presented) }
+        .sheet(item: $model.renamingTask) { RenameTaskSheet(card: $0).relayTheme(.presented) }
         .overlay { ShipCelebration() }
         .alert(model.confirming?.confirm.title ?? "", isPresented: confirmingBinding, presenting: model.confirming) { pending in
             if pending.confirm.destructive {
@@ -91,6 +97,7 @@ private struct Sidebar: View {
     @Environment(BoardModel.self) private var model
 
     var body: some View {
+        let theme = ThemeStore.shared.current
         List(selection: $selection) {
             Section {
                 Label("Tasks", systemImage: "checklist")
@@ -112,6 +119,8 @@ private struct Sidebar: View {
                 }
             }
         }
+        .scrollContentBackground(theme.isCustom ? .hidden : .automatic)
+        .background(theme.isCustom ? theme.sidebarBackground : .clear, ignoresSafeAreaEdges: .all)
         .safeAreaInset(edge: .bottom) {
             if model.tasksWaitingOnYou > 0 || model.prsWaitingOnYou > 0 {
                 VStack(alignment: .leading, spacing: 6) {
@@ -138,12 +147,17 @@ private struct BoardContent: View {
     @Environment(BoardModel.self) private var model
 
     var body: some View {
-        switch selection {
-        case .tasks:
-            tasksContent
-        case .all, .lane:
-            pullRequestsContent
+        let theme = ThemeStore.shared.current
+        Group {
+            switch selection {
+            case .tasks:
+                tasksContent
+            case .all, .lane:
+                pullRequestsContent
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.isCustom ? theme.canvasBackground : .clear, ignoresSafeAreaEdges: .all)
     }
 
     /// Tasks don't need GitHub: they show whenever relay's server answers.

@@ -44,6 +44,7 @@ struct ModelPicker: View {
                 .padding(.vertical, 6)
         }
         .frame(width: 520 * Zoom.shared.scale)
+        .relayTheme(.presented)
         .onAppear(perform: load)
     }
 

@@ -730,7 +730,7 @@ struct VoiceDictationControl: View {
             } label: {
                 Label("Stop", systemImage: "stop.fill")
                     .font(.zoomed(.callout).weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ThemeStore.shared.current.accentForeground)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(Color.boardRed, in: .capsule)
@@ -838,7 +838,7 @@ private struct HandyMissingPopover: View {
                 .buttonStyle(.glass)
                 Button("Check Again", action: onRecheck)
                     .buttonStyle(.plain)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(ThemeStore.shared.current.accent)
                     .font(.zoomed(.callout).weight(.medium))
                     .padding(.horizontal, 6)
             }
@@ -846,6 +846,7 @@ private struct HandyMissingPopover: View {
         }
         .padding(14)
         .frame(width: 300 * zoom)
+        .relayTheme(.presented)
     }
 }
 

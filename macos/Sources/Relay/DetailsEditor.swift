@@ -61,6 +61,7 @@ struct DetailsEditor: NSViewRepresentable {
     var focusOnAppear = false
     /// Increment to return keyboard focus to the text view (for example after stopping voice dictation).
     var focusTrigger = 0
+    var theme: AppTheme = ThemeStore.shared.current
     let onSubmit: () -> Void
     var onCancel: () -> Void = {}
     let onScreenshots: ([Screenshot]) -> Void
@@ -96,6 +97,10 @@ struct DetailsEditor: NSViewRepresentable {
         textView.onSubmit = onSubmit
         textView.onCancel = onCancel
         textView.placeholder = placeholder
+        textView.placeholderColor = theme.nsPlaceholderColor
+        textView.textColor = theme.nsTextColor
+        textView.typingAttributes[.foregroundColor] = theme.nsTextColor
+        textView.insertionPointColor = theme.nsInsertionPointColor
         let font = NSFont.systemFont(ofSize: BoardTextStyle.body.rawValue * Zoom.shared.scale)
         if textView.font != font {
             textView.font = font
@@ -143,6 +148,7 @@ final class ScreenshotTextView: NSTextView {
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
     var placeholder = "" { didSet { needsDisplay = true } }
+    var placeholderColor: NSColor = .placeholderTextColor { didSet { needsDisplay = true } }
 
     /// A plain-text view turns Paste off when the clipboard holds only an image, so ⌘V would never reach `paste`.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -200,6 +206,6 @@ final class ScreenshotTextView: NSTextView {
         // Wrapped to the text's width, so a long placeholder runs onto more lines instead of off the edge.
         let inset = textContainer?.lineFragmentPadding ?? 0
         let rect = NSRect(x: textContainerOrigin.x + inset, y: textContainerOrigin.y, width: bounds.width - textContainerOrigin.x - 2 * inset, height: bounds.height)
-        (placeholder as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
+        (placeholder as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: placeholderColor])
     }
 }
