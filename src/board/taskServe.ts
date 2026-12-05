@@ -113,7 +113,7 @@ const TRACK_PROMPT =
 interface SessionPlace {
   sessionFile: string;
   name: string;
-  live: { paneId: string; windowId: string; status: SessionStatus } | null;
+  live: { paneId: string; windowId: string; sessionName?: string; status: SessionStatus } | null;
 }
 
 /** omp starts session titles with a nerd-font icon, which messages can't show. */
@@ -127,7 +127,7 @@ function describe(sessionFile: string, live: Map<string, Pane>): SessionPlace {
   return {
     sessionFile,
     name: sessionName(paneState?.title || readSessionHeader(sessionFile).title),
-    live: pane && paneState ? { paneId: pane.paneId, windowId: pane.windowId, status: paneState.status } : null,
+    live: pane && paneState ? { paneId: pane.paneId, windowId: pane.windowId, sessionName: pane.sessionName, status: paneState.status } : null,
   };
 }
 
@@ -152,7 +152,9 @@ function sessionsOfTask(taskId: number, live: Map<string, Pane>): TaskSessionLin
  */
 function taskSession(taskId: number, live: Map<string, Pane>, onTaskOnly: boolean): SessionPlace | null {
   const primary = primarySession(sessionsOfTask(taskId, live).filter((session) => session.onTask || !onTaskOnly));
-  return primary ? { sessionFile: primary.sessionFile, name: sessionName(primary.title), live: primary.live } : null;
+  if (!primary) return null;
+  const session = primary.live ? { ...primary.live, sessionName: live.get(primary.sessionFile)?.sessionName } : null;
+  return { sessionFile: primary.sessionFile, name: sessionName(primary.title), live: session };
 }
 
 /**
@@ -308,7 +310,7 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
     if (action === "start") return { status: 200, message: await startTask(task) };
     if (action === "resume") {
       const session = taskSession(id, await liveSessions(), false);
-      return { status: 200, message: session ? await showSession(session.sessionFile, session.live, session.name) : await startTask(task) };
+      return session ? await showSession(session.sessionFile, session.live, session.name) : { status: 200, message: await startTask(task) };
     }
     if (action === "ship" || action === "done") return { status: 200, message: await completeTask(id) };
     const session = taskSession(id, await liveSessions(), action === "approve-plan" || action === "refresh" || action === "bump");
@@ -316,7 +318,7 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
       if (action === "send-back") return { status: 200, message: `Sent ${taskRef(id)} back; it has no session to open` };
       return { status: 409, message: action === "approve-plan" ? `${taskRef(id)} has no session to carry out its plan` : `${taskRef(id)} has no session yet` };
     }
-    if (action === "open" || action === "send-back") return { status: 200, message: await showSession(session.sessionFile, session.live, session.name) };
+    if (action === "open" || action === "send-back") return await showSession(session.sessionFile, session.live, session.name);
     if (action === "refresh") return { status: 200, message: await refreshTask(task, session) };
     if (action === "bump") {
       const reopened = await promptSession(session.sessionFile, session.live, session.name, bumpPrompt(task));
@@ -358,7 +360,7 @@ async function runSessionAction(action: SessionAction, sessionFile: string | und
   const session = describe(sessionFile, live);
   switch (action) {
     case "open-session":
-      return { status: 200, message: await showSession(sessionFile, session.live, session.name) };
+      return await showSession(sessionFile, session.live, session.name);
     case "track":
       await promptSession(sessionFile, session.live, session.name, TRACK_PROMPT);
       return { status: 200, message: `Asked "${session.name}" to register its task` };

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
-import { isLocalRequest, readActionBody, runBoardAction } from "../board/serve.ts";
+import { isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
 import { createTaskFromBoard, parseNewTask, readJsonBody, runTaskAction, type NewTaskRequest } from "../board/taskServe.ts";
 import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
@@ -320,6 +320,11 @@ function sendImage(res: ServerResponse, image: { bytes: Buffer; contentType: str
   res.end(image.bytes);
 }
 
+function actionPayload(result: BoardActionResult): Record<string, unknown> {
+  if (result.status >= 300) return { error: result.message };
+  return result.silent === undefined ? { message: result.message } : { message: result.message, silent: result.silent };
+}
+
 /**
  * The Relay app's endpoints: `GET /api/board` is the board as the app shows it, and
  * `POST /api/board/actions/<action>` with `{ "pr": "owner/repo#12" }` runs one of a card's controls.
@@ -354,7 +359,7 @@ async function routeBoard(req: IncomingMessage, res: ServerResponse, url: URL, r
     throw new HttpError(400, error instanceof Error ? error.message : "bad request");
   }
   const result = await runBoardAction(rest[1], pr);
-  sendJson(res, result.status, result.status < 300 ? { message: result.message } : { error: result.message });
+  sendJson(res, result.status, actionPayload(result));
 }
 
 async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: string[]): Promise<void> {
@@ -381,7 +386,7 @@ async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: strin
         plan: typeof body.plan === "string" ? body.plan : undefined,
         title: typeof body.title === "string" ? body.title : undefined,
       });
-  sendJson(res, result.status, result.status < 300 ? { message: result.message } : { error: result.message });
+  sendJson(res, result.status, actionPayload(result));
 }
 
 async function route(
