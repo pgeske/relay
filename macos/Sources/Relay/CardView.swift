@@ -237,7 +237,7 @@ private struct RowValue: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 1)
-        .background(Color.primary.opacity(hovering && row.action == nil ? 0.07 : 0), in: .rect(cornerRadius: 5))
+        .background(hovering && row.action == nil ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 5))
         .padding(.horizontal, -4)
         .contentShape(.rect)
     }

@@ -282,7 +282,9 @@ struct NotePopover: View {
                         Button(step.label) { run(step) }
                     }
                     if let primary = steps.first {
-                        Button(primary.label) { run(primary) }.keyboardShortcut(.defaultAction)
+                        Button(primary.label) { run(primary) }
+                            .buttonStyle(StartButtonStyle())
+                            .keyboardShortcut(.defaultAction)
                     }
                 }
             }
@@ -337,7 +339,7 @@ private struct PRLine: View {
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
-            .background(Color.primary.opacity(hovering ? 0.07 : 0), in: .rect(cornerRadius: 5))
+            .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 5))
             .padding(.horizontal, -4)
             .contentShape(.rect)
         }
@@ -381,7 +383,7 @@ private struct TaskSessionLine: View {
             .foregroundStyle(.primary.opacity(0.85))
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6))
+            .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 6))
             .padding(.horizontal, -6)
             .contentShape(.rect)
         }
@@ -407,7 +409,7 @@ struct DetailsButton: View {
                 .font(.zoomed(size: 12, weight: .regular))
                 .foregroundStyle(hovering ? AnyShapeStyle(.primary) : rowHovering ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                 .frame(width: 24 * scale, height: 20 * scale)
-                .background(Color.primary.opacity(hovering ? 0.08 : 0), in: .rect(cornerRadius: 6 * scale))
+                .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 6 * scale))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

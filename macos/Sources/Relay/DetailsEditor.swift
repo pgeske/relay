@@ -97,10 +97,13 @@ struct DetailsEditor: NSViewRepresentable {
         textView.onSubmit = onSubmit
         textView.onCancel = onCancel
         textView.placeholder = placeholder
-        textView.placeholderColor = theme.nsPlaceholderColor
-        textView.textColor = theme.nsTextColor
-        textView.typingAttributes[.foregroundColor] = theme.nsTextColor
-        textView.insertionPointColor = theme.nsInsertionPointColor
+        if context.coordinator.lastTheme != theme {
+            context.coordinator.lastTheme = theme
+            textView.placeholderColor = theme.nsPlaceholderColor
+            textView.textColor = theme.nsTextColor
+            textView.typingAttributes[.foregroundColor] = theme.nsTextColor
+            textView.insertionPointColor = theme.nsInsertionPointColor
+        }
         let font = NSFont.systemFont(ofSize: BoardTextStyle.body.rawValue * Zoom.shared.scale)
         if textView.font != font {
             textView.font = font
@@ -130,6 +133,7 @@ struct DetailsEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: DetailsEditor
         var lastFocusTrigger = 0
+        var lastTheme: AppTheme?
 
         init(parent: DetailsEditor) { self.parent = parent }
 

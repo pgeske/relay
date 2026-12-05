@@ -86,11 +86,6 @@ enum AppTheme: String, CaseIterable, Identifiable, Sendable {
 
     var isCustom: Bool { self != .system }
 
-    var colorScheme: ColorScheme? {
-        guard let palette else { return nil }
-        return palette.isDark ? .dark : .light
-    }
-
     var nsAppearance: NSAppearance? {
         guard let palette else { return nil }
         return NSAppearance(named: palette.isDark ? .darkAqua : .aqua)
@@ -158,10 +153,6 @@ enum AppTheme: String, CaseIterable, Identifiable, Sendable {
             return AnyShapeStyle(Color(hex: palette.sidebar))
         }
         return AnyShapeStyle(.quinary)
-    }
-
-    var dividerColor: Color {
-        palette.map { Color(hex: $0.border).opacity(0.75) } ?? Color(nsColor: .separatorColor)
     }
 
     // MARK: - Text
@@ -234,10 +225,6 @@ enum AppTheme: String, CaseIterable, Identifiable, Sendable {
             return palette.taskHues.map(Color.init(hex:))
         }
         return [.blue, .purple, .pink, .orange, .teal, .green, .indigo, .brown]
-    }
-
-    var swatchAccents: [Color] {
-        [accent, blue, green, orange, red]
     }
 
     // MARK: - System Adaptive Status Colors
@@ -653,9 +640,7 @@ private struct RelayThemeModifier: ViewModifier {
         let tertiary: AnyShapeStyle = theme.isCustom ? AnyShapeStyle(theme.tertiaryText) : AnyShapeStyle(.tertiary)
         let styled = content
             .foregroundStyle(primary, secondary, tertiary)
-            .preferredColorScheme(theme.colorScheme)
             .tint(theme.isCustom ? theme.accent : nil)
-
         // `surface` is fixed per call site, so switching on it keeps structural identity intact
         // across System ↔ custom theme changes (preserving scroll position and sheet state).
         switch surface {
