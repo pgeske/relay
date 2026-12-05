@@ -61,6 +61,8 @@ struct DetailsEditor: NSViewRepresentable {
     var focusOnAppear = false
     /// Increment to return keyboard focus to the text view (for example after stopping voice dictation).
     var focusTrigger = 0
+    /// False while a submission or transcription is locking the composer.
+    var isEditable = true
     let onSubmit: () -> Void
     var onCancel: () -> Void = {}
     let onScreenshots: ([Screenshot]) -> Void
@@ -95,7 +97,12 @@ struct DetailsEditor: NSViewRepresentable {
         textView.onScreenshots = onScreenshots
         textView.onSubmit = onSubmit
         textView.onCancel = onCancel
-        textView.placeholder = placeholder
+        if textView.isEditable != isEditable {
+            textView.isEditable = isEditable
+        }
+        if textView.placeholder != placeholder {
+            textView.placeholder = placeholder
+        }
         let font = NSFont.systemFont(ofSize: BoardTextStyle.body.rawValue * Zoom.shared.scale)
         if textView.font != font {
             textView.font = font
@@ -109,6 +116,7 @@ struct DetailsEditor: NSViewRepresentable {
                 textView.didChangeText()
             } else {
                 textView.string = text
+                textView.needsDisplay = true
             }
             let end = (text as NSString).length
             textView.setSelectedRange(NSRange(location: end, length: 0))
@@ -146,7 +154,7 @@ final class ScreenshotTextView: NSTextView {
 
     /// A plain-text view turns Paste off when the clipboard holds only an image, so ⌘V would never reach `paste`.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(paste(_:)), Screenshot.isOn(.general) { return true }
+        if item.action == #selector(paste(_:)), isEditable, Screenshot.isOn(.general) { return true }
         return super.validateUserInterfaceItem(item)
     }
 
@@ -170,19 +178,23 @@ final class ScreenshotTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
+        guard isEditable else { return }
         let screenshots = Screenshot.all(on: .general)
         if screenshots.isEmpty { super.paste(sender) } else { onScreenshots(screenshots) }
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        Screenshot.isOn(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+        guard isEditable else { return [] }
+        return Screenshot.isOn(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        Screenshot.isOn(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+        guard isEditable else { return [] }
+        return Screenshot.isOn(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard isEditable else { return false }
         let screenshots = Screenshot.all(on: sender.draggingPasteboard)
         if screenshots.isEmpty { return super.performDragOperation(sender) }
         onScreenshots(screenshots)
