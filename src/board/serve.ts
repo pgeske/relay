@@ -47,7 +47,7 @@ export function isLocalRequest(req: IncomingMessage): boolean {
   return loopback && (host === "localhost" || host === "127.0.0.1" || host === "[::1]");
 }
 
-export type BoardActionResult = { status: number; message: string };
+export type BoardActionResult = { status: number; message: string; openedSession?: boolean };
 
 export interface ReviewPromptOptions {
   /** True when relay triggered the review proactively rather than a manual click on the board. */
@@ -336,11 +336,19 @@ export async function promptSession(sessionFile: string, live: { paneId: string;
 }
 
 /** Shows a session in your terminal: switches relay to its tab, or reopens it in a new one. Returns what it did, in words. */
-export async function showSession(sessionFile: string, live: { windowId: string } | null, name: string): Promise<string> {
+export async function showSession(
+  sessionFile: string,
+  live: { windowId: string } | null,
+  name: string,
+  options: { focusTerminal?: boolean } = {},
+): Promise<string> {
   if (live) await selectWindow(live.windowId);
   else await reopen(sessionFile, true);
-  // The tab already switched, so a terminal we can't raise only costs you an app switch.
-  await bringRelayTerminalToFront().catch((error) => console.error(`relay board: couldn't bring the terminal forward: ${error}`));
+  // When Relay's own embedded terminal is about to display the session, skip raising an external terminal app.
+  if (options.focusTerminal !== false) {
+    // The tab already switched, so a terminal we can't raise only costs you an app switch.
+    await bringRelayTerminalToFront().catch((error) => console.error(`relay board: couldn't bring the terminal forward: ${error}`));
+  }
   return live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
 }
 
@@ -351,7 +359,7 @@ export async function showSession(sessionFile: string, live: { windowId: string 
  * what the card is missing, or, while it's busy, has relay's watcher read it. `close` closes the PR
  * on GitHub, and `skip-review` and `require-review` change whether it waits on an agent review; those need no session.
  */
-export async function runBoardAction(action: string, prRef: string): Promise<BoardActionResult> {
+export async function runBoardAction(action: string, prRef: string, options: { focusTerminal?: boolean } = {}): Promise<BoardActionResult> {
   if (!isBoardAction(action)) return { status: 404, message: `no such action: ${action}` };
   const { repo, number } = parsePrRef(prRef);
   if (action === "close") {
@@ -391,7 +399,7 @@ export async function runBoardAction(action: string, prRef: string): Promise<Boa
   if (!card.live && !existsSync(owner.sessionFile)) return { status: 410, message: `"${name}" no longer exists` };
 
   try {
-    if (action === "open") return { status: 200, message: await showSession(owner.sessionFile, card.live, name) };
+    if (action === "open") return { status: 200, message: await showSession(owner.sessionFile, card.live, name, options), openedSession: true };
     if (action === "refresh") {
       if (card.live?.status === "working") {
         const message = `"${name}" is working, so relay read its session: ${await refreshWorkingSession(owner.sessionFile)}`;
@@ -450,15 +458,18 @@ function runningRequest(repo: string, number: number, approval: ApprovalState, l
   }
 }
 
-/** Reads an action's small JSON body: `{ "pr": "owner/repo#12" }`. */
-export async function readActionBody(req: IncomingMessage): Promise<string> {
+/** Reads an action's small JSON body: `{ "pr": "owner/repo#12", "focusTerminal"?: false }`. */
+export async function readActionBody(req: IncomingMessage): Promise<{ pr: string; focusTerminal?: boolean }> {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
     if (raw.length > MAX_ACTION_BODY_BYTES) throw new Error("request body too large");
   }
-  const body = JSON.parse(raw || "{}") as { pr?: unknown };
+  const body = JSON.parse(raw || "{}") as { pr?: unknown; focusTerminal?: unknown };
   if (typeof body.pr !== "string") throw new Error("missing pr");
   parsePrRef(body.pr);
-  return body.pr;
+  return {
+    pr: body.pr,
+    focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
+  };
 }

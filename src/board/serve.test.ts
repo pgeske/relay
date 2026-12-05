@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IncomingMessage } from "node:http";
 import { approvalState } from "./lanes.ts";
-import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, reviewPrompt, runBoardAction } from "./serve.ts";
+import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, readActionBody, reviewPrompt, runBoardAction } from "./serve.ts";
 import type { ApprovalAsk } from "./store.ts";
 
 function request(remoteAddress: string, host: string): IncomingMessage {
@@ -131,4 +131,16 @@ describe("proactive review, fix-ci, and feedback prompts", () => {
     expect(fb).toContain("don't post anything on GitHub");
     expect(fb).toContain("run a reviewer agent on the updated commit");
   });
+});
+
+test("readActionBody preserves focusTerminal only when boolean", async () => {
+  const stream = (body: unknown) =>
+    ({
+      async *[Symbol.asyncIterator]() {
+        yield JSON.stringify(body);
+      },
+    }) as unknown as IncomingMessage;
+  expect(await readActionBody(stream({ pr: "acme/api#1" }))).toEqual({ pr: "acme/api#1", focusTerminal: undefined });
+  expect(await readActionBody(stream({ pr: "acme/api#1", focusTerminal: false }))).toEqual({ pr: "acme/api#1", focusTerminal: false });
+  expect(await readActionBody(stream({ pr: "acme/api#1", focusTerminal: "no" }))).toEqual({ pr: "acme/api#1", focusTerminal: undefined });
 });

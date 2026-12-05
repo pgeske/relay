@@ -219,6 +219,8 @@ export interface TaskActionTarget {
   plan?: string;
   /** For rename: the task's new title. */
   title?: string;
+  /** Set false when the caller shows the session in its own embedded terminal instead of raising an external terminal app. */
+  focusTerminal?: boolean;
 }
 
 /**
@@ -239,7 +241,7 @@ export async function runTaskAction(action: string, target: TaskActionTarget): P
 
 async function executeTaskAction(action: string, target: TaskActionTarget): Promise<BoardActionResult> {
   try {
-    if (isSessionAction(action)) return await runSessionAction(action, target.session);
+    if (isSessionAction(action)) return await runSessionAction(action, target.session, target.focusTerminal);
     if (!isTaskAction(action)) return { status: 404, message: `no such action: ${action}` };
     if (typeof target.task !== "number") return { status: 400, message: "missing task" };
     const id = target.task;
@@ -308,7 +310,8 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
     if (action === "start") return { status: 200, message: await startTask(task) };
     if (action === "resume") {
       const session = taskSession(id, await liveSessions(), false);
-      return { status: 200, message: session ? await showSession(session.sessionFile, session.live, session.name) : await startTask(task) };
+      if (session) return { status: 200, message: await showSession(session.sessionFile, session.live, session.name, { focusTerminal: target.focusTerminal }), openedSession: true };
+      return { status: 200, message: await startTask(task) };
     }
     if (action === "ship" || action === "done") return { status: 200, message: await completeTask(id) };
     const session = taskSession(id, await liveSessions(), action === "approve-plan" || action === "refresh" || action === "bump");
@@ -316,7 +319,9 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
       if (action === "send-back") return { status: 200, message: `Sent ${taskRef(id)} back; it has no session to open` };
       return { status: 409, message: action === "approve-plan" ? `${taskRef(id)} has no session to carry out its plan` : `${taskRef(id)} has no session yet` };
     }
-    if (action === "open" || action === "send-back") return { status: 200, message: await showSession(session.sessionFile, session.live, session.name) };
+    if (action === "open" || action === "send-back") {
+      return { status: 200, message: await showSession(session.sessionFile, session.live, session.name, { focusTerminal: target.focusTerminal }), openedSession: true };
+    }
     if (action === "refresh") return { status: 200, message: await refreshTask(task, session) };
     if (action === "bump") {
       const reopened = await promptSession(session.sessionFile, session.live, session.name, bumpPrompt(task));
@@ -350,7 +355,7 @@ async function refreshTask(task: Task, session: SessionPlace): Promise<string> {
   return `Asked "${session.name}" to check where ${taskRef(task.id)} stands${reopened ? " (reopened it in a new relay tab)" : ""}`;
 }
 
-async function runSessionAction(action: SessionAction, sessionFile: string | undefined): Promise<BoardActionResult> {
+async function runSessionAction(action: SessionAction, sessionFile: string | undefined, focusTerminal?: boolean): Promise<BoardActionResult> {
   if (typeof sessionFile !== "string") return { status: 400, message: "missing session" };
   const live = await liveSessions();
   // Only sessions open in relay are offered, so only those are taken.
@@ -358,7 +363,7 @@ async function runSessionAction(action: SessionAction, sessionFile: string | und
   const session = describe(sessionFile, live);
   switch (action) {
     case "open-session":
-      return { status: 200, message: await showSession(sessionFile, session.live, session.name) };
+      return { status: 200, message: await showSession(sessionFile, session.live, session.name, { focusTerminal }), openedSession: true };
     case "track":
       await promptSession(sessionFile, session.live, session.name, TRACK_PROMPT);
       return { status: 200, message: `Asked "${session.name}" to register its task` };

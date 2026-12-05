@@ -1,0 +1,396 @@
+import AppKit
+import Combine
+import Darwin
+import GhosttyTerminal
+import Observation
+import SwiftUI
+
+/// Hosts Relay's embedded libghostty terminal, attached to Relay's tmux session.
+///
+/// Created lazily the first time the user opens Sessions (or clicks a task/PR session) and kept
+/// mounted across sidebar switches with rendering paused while hidden, so jumping back into a
+/// session is instant and preserves scrollback.
+@MainActor @Observable
+final class SessionsTerminalController {
+    private(set) var hasStarted = false
+    private(set) var isDisconnected = false
+    private(set) var terminalState: TerminalViewState?
+    /// Incremented on each reconnect so SwiftUI builds a fresh surface view.
+    private(set) var generation = 0
+    /// Live title reported by Ghostty (reflects tmux's active window title).
+    private(set) var title = ""
+
+    private var titleObservation: AnyObject?
+
+    /// Ensures a live terminal session exists and toggles rendering + keyboard focus for visibility.
+    func setVisible(_ visible: Bool, focus: Bool = true) {
+        if visible {
+            if !hasStarted || terminalState == nil {
+                start()
+            }
+            terminalState?.isSurfaceVisible = true
+            if focus && !isDisconnected {
+                terminalState?.requestFocus()
+            }
+        } else {
+            terminalState?.isSurfaceVisible = false
+            resignFocusIfNeeded()
+        }
+    }
+
+    func focus() {
+        guard !isDisconnected else { return }
+        terminalState?.requestFocus()
+    }
+
+    func resignFocusIfNeeded() {
+        guard let view = terminalState?.attachedPlatformView,
+              let window = view.window,
+              window.firstResponder === view
+        else { return }
+        window.makeFirstResponder(nil)
+    }
+
+    func reconnect() {
+        start()
+        terminalState?.isSurfaceVisible = true
+        terminalState?.requestFocus()
+    }
+
+    private func start() {
+        let controller = RelayGhosttyConfig.makeController()
+        let state = TerminalViewState(controller: controller)
+        state.configuration = RelayTerminalCommand.surfaceOptions()
+        state.isSurfaceVisible = true
+        state.onOpenURL = { urlString, _ in
+            guard let url = URL(string: urlString),
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https", "mailto"].contains(scheme)
+            else { return false }
+            return NSWorkspace.shared.open(url)
+        }
+        state.onClose = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.terminalState === state else { return }
+                self.isDisconnected = true
+                self.title = ""
+            }
+        }
+
+        titleObservation = state.$title.sink { [weak self] next in
+            Task { @MainActor [weak self] in
+                guard let self, self.terminalState === state else { return }
+                self.title = next
+            }
+        }
+
+        terminalState = state
+        hasStarted = true
+        isDisconnected = false
+        generation += 1
+    }
+}
+
+/// The Sessions detail view: the live libghostty terminal, or a reconnect prompt if detached.
+struct SessionsTerminalView: View {
+    let terminal: SessionsTerminalController
+
+    var body: some View {
+        ZStack {
+            if let state = terminal.terminalState, !terminal.isDisconnected {
+                TerminalSurfaceContainer(state: state)
+                    .id(terminal.generation)
+            } else {
+                ContentUnavailableView {
+                    Label("Terminal detached", systemImage: "terminal")
+                } description: {
+                    Text("Your agent sessions keep running in relay's background tmux server.")
+                } actions: {
+                    Button("Reconnect") { terminal.reconnect() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct TerminalSurfaceContainer: View {
+    @ObservedObject var state: TerminalViewState
+
+    var body: some View {
+        TerminalSurfaceView(context: state)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(state.backgroundColor), ignoresSafeAreaEdges: .all)
+    }
+}
+
+// MARK: - Command & Environment
+
+enum RelayTerminalCommand {
+    static func surfaceOptions() -> TerminalSurfaceOptions {
+        let env = ProcessInfo.processInfo.environment
+        let shell = loginShell(from: env)
+        let relayBinary = resolveRelayBinary(from: env)
+        var childEnv: [String: String] = [
+            "COLORTERM": "truecolor",
+            "TERM_PROGRAM": "Relay",
+            "RELAY_EMBEDDED_BIN": relayBinary,
+        ]
+        if let socket = env["RELAY_TMUX_SOCKET"], !socket.isEmpty {
+            childEnv["RELAY_TMUX_SOCKET"] = socket
+        }
+
+        // Clear TMUX/TMUX_PANE via env(1) so launching Relay.app from inside tmux (`relay board`)
+        // doesn't trip relay's "already inside relay" check; passing the binary path through an env
+        // var avoids nested quoting across zsh, bash, and fish.
+        let command = "\(shell) -l -c 'exec /usr/bin/env -u TMUX -u TMUX_PANE -u RELAY_EMBEDDED_BIN \"$RELAY_EMBEDDED_BIN\"'"
+
+        return TerminalSurfaceOptions(
+            backend: .exec,
+            workingDirectory: FileManager.default.homeDirectoryForCurrentUser.path,
+            envVars: childEnv,
+            command: command,
+            waitAfterCommand: false,
+            resizeThrottleMilliseconds: 16,
+        )
+    }
+
+    private static func resolveRelayBinary(from env: [String: String]) -> String {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let candidates = [
+            env["RELAY_BIN"],
+            "\(home)/.local/bin/relay",
+            "/opt/homebrew/bin/relay",
+            "/usr/local/bin/relay",
+        ].compactMap { $0 }
+
+        for candidate in candidates where !candidate.isEmpty && fm.isExecutableFile(atPath: candidate) {
+            return candidate
+        }
+        return "relay"
+    }
+
+    private static func loginShell(from env: [String: String]) -> String {
+        let fm = FileManager.default
+        if let shell = env["SHELL"], !shell.isEmpty, fm.isExecutableFile(atPath: shell) {
+            return supportedLoginShell(shell)
+        }
+        if let pw = getpwuid(getuid()), let shellPtr = pw.pointee.pw_shell {
+            let shell = String(cString: shellPtr)
+            if !shell.isEmpty, fm.isExecutableFile(atPath: shell) {
+                return supportedLoginShell(shell)
+            }
+        }
+        return "/bin/zsh"
+    }
+
+    /// Only shells that accept `-l -c 'exec ...'` directly; others fall back to macOS's zsh.
+    private static func supportedLoginShell(_ path: String) -> String {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        return ["zsh", "bash", "fish"].contains(name) ? path : "/bin/zsh"
+    }
+}
+
+// MARK: - Ghostty Config Loader
+
+enum RelayGhosttyConfig {
+    /// Builds a `TerminalController` that honors the user's `~/.config/ghostty/config` (inlining any
+    /// installed Ghostty theme so libghostty finds it) while keeping Relay's macOS menu shortcuts working.
+    @MainActor
+    static func makeController() -> TerminalController {
+        let appTheme = ThemeStore.shared.current
+        let baseLines = defaultLines(for: appTheme)
+        let userLines = loadUserConfigLines(isDark: isDarkAppearance(for: appTheme))
+
+        // Try full user config first; if libghostty reports a diagnostic (e.g. a Ghostty-GUI-only
+        // option), drop unrecognized lines rather than discarding the user's font and keybinds.
+        let full = (baseLines + userLines).joined(separator: "\n") + "\n"
+        let controller = TerminalController(configSource: .generated(full), theme: .init())
+        if controller.lastConfigurationIssue == nil {
+            return controller
+        }
+
+        let filtered = filterToSafeKeys(userLines)
+        let safeConfig = (baseLines + filtered).joined(separator: "\n") + "\n"
+        if controller.updateConfigSource(.generated(safeConfig)) {
+            return controller
+        }
+
+        let fallback = baseLines.joined(separator: "\n") + "\n"
+        _ = controller.updateConfigSource(.generated(fallback))
+        return controller
+    }
+
+    /// Unbinds Ghostty's app-level shortcuts that belong to Relay's menus and sets sensible defaults
+    /// before the user's own config lines are layered on top.
+    private static func defaultLines(for appTheme: AppTheme) -> [String] {
+        var lines = [
+            "keybind = super+q=unbind",
+            "keybind = super+w=unbind",
+            "keybind = super+n=unbind",
+            "keybind = super+r=unbind",
+            "keybind = super+comma=unbind",
+            "keybind = super+h=unbind",
+            "keybind = super+m=unbind",
+            "keybind = super+1=unbind",
+            "keybind = super+2=unbind",
+            "keybind = super+3=unbind",
+            "window-padding-x = 0",
+            "window-padding-y = 0",
+            "window-padding-color = extend-always",
+            "font-size = 14",
+            "mouse-shift-capture = never",
+            "cursor-click-to-move = false",
+        ]
+        if let palette = appTheme.palette {
+            lines.append("background = \(hexString(palette.canvas))")
+            lines.append("foreground = \(hexString(palette.text))")
+            lines.append("cursor-color = \(hexString(palette.accent))")
+        }
+        return lines
+    }
+
+    private static func loadUserConfigLines(isDark: Bool) -> [String] {
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let xdgConfig = env["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appending(path: ".config", directoryHint: .isDirectory)
+        let appSupport = home.appending(path: "Library/Application Support/com.mitchellh.ghostty", directoryHint: .isDirectory)
+
+        // Ghostty loads XDG config first, then macOS Application Support.
+        let candidates = [
+            xdgConfig.appending(path: "ghostty/config"),
+            appSupport.appending(path: "config"),
+        ]
+
+        var visited: Set<String> = []
+        var lines: [String] = []
+        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
+            lines.append(contentsOf: readConfigFile(at: url, isDark: isDark, visited: &visited))
+        }
+        return lines
+    }
+
+    private static func readConfigFile(at url: URL, isDark: Bool, visited: inout Set<String>) -> [String] {
+        let canonical = url.standardizedFileURL.path
+        guard visited.insert(canonical).inserted else { return [] }
+        guard let text = try? String(contentsOfFile: canonical, encoding: .utf8) else { return [] }
+
+        var output: [String] = []
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = trimmed[..<eq].trimmingCharacters(in: .whitespaces)
+            let value = trimmed[trimmed.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+
+            if key == "theme" {
+                if let themeLines = resolveTheme(value, isDark: isDark) {
+                    output.append(contentsOf: themeLines)
+                }
+                continue
+            }
+            if key == "config-file" {
+                let rawPath = unquote(value.hasPrefix("?") ? String(value.dropFirst()) : value)
+                let resolved = resolveRelativePath(rawPath, relativeTo: url.deletingLastPathComponent())
+                if FileManager.default.fileExists(atPath: resolved.path) {
+                    output.append(contentsOf: readConfigFile(at: resolved, isDark: isDark, visited: &visited))
+                }
+                continue
+            }
+            output.append(trimmed)
+        }
+        return output
+    }
+
+    /// Resolves `theme = Dracula` or `theme = dark:Dracula,light:GitHub` from Ghostty's theme folders.
+    private static func resolveTheme(_ rawValue: String, isDark: Bool) -> [String]? {
+        let value = unquote(rawValue)
+        let themeName: String
+        if value.contains("dark:") || value.contains("light:") {
+            var darkName: String?
+            var lightName: String?
+            for part in value.split(separator: ",") {
+                let item = part.trimmingCharacters(in: .whitespaces)
+                if item.hasPrefix("dark:") {
+                    darkName = unquote(String(item.dropFirst("dark:".count)).trimmingCharacters(in: .whitespaces))
+                } else if item.hasPrefix("light:") {
+                    lightName = unquote(String(item.dropFirst("light:".count)).trimmingCharacters(in: .whitespaces))
+                }
+            }
+            guard let picked = isDark ? (darkName ?? lightName) : (lightName ?? darkName), !picked.isEmpty else {
+                return nil
+            }
+            themeName = picked
+        } else {
+            themeName = value
+        }
+        guard !themeName.isEmpty else { return nil }
+
+        let env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let xdgConfig = env["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? home.appending(path: ".config", directoryHint: .isDirectory)
+
+        let searchDirs = [
+            xdgConfig.appending(path: "ghostty/themes", directoryHint: .isDirectory),
+            home.appending(path: "Library/Application Support/com.mitchellh.ghostty/themes", directoryHint: .isDirectory),
+            URL(fileURLWithPath: "/Applications/Ghostty.app/Contents/Resources/ghostty/themes", isDirectory: true),
+            home.appending(path: "Applications/Ghostty.app/Contents/Resources/ghostty/themes", directoryHint: .isDirectory),
+        ]
+
+        for dir in searchDirs {
+            let file = dir.appending(path: themeName)
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            return text.split(whereSeparator: \.isNewline).compactMap { line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                return (trimmed.isEmpty || trimmed.hasPrefix("#")) ? nil : trimmed
+            }
+        }
+        return nil
+    }
+
+    private static func filterToSafeKeys(_ lines: [String]) -> [String] {
+        let allowedPrefixes = [
+            "font-", "adjust-", "palette", "background", "foreground",
+            "cursor-", "selection-", "bold-", "minimum-contrast",
+            "window-padding-", "keybind", "mouse-", "scrollback-",
+            "copy-on-select", "clipboard-", "link-", "bell-", "shell-integration",
+        ]
+        return lines.filter { line in
+            guard let eq = line.firstIndex(of: "=") else { return false }
+            let key = line[..<eq].trimmingCharacters(in: .whitespaces)
+            return allowedPrefixes.contains { key == $0 || key.hasPrefix($0) }
+        }
+    }
+
+    private static func resolveRelativePath(_ path: String, relativeTo base: URL) -> URL {
+        if path.hasPrefix("~/") {
+            return FileManager.default.homeDirectoryForCurrentUser.appending(path: String(path.dropFirst(2)))
+        }
+        if path.hasPrefix("/") {
+            return URL(fileURLWithPath: path)
+        }
+        return base.appending(path: path)
+    }
+
+    private static func unquote(_ value: String) -> String {
+        if value.count >= 2, (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
+            return String(value.dropFirst().dropLast())
+        }
+        return value
+    }
+
+    @MainActor
+    private static func isDarkAppearance(for theme: AppTheme) -> Bool {
+        if let palette = theme.palette { return palette.isDark }
+        return NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    private static func hexString(_ value: UInt32) -> String {
+        String(format: "#%06x", value & 0xFFFFFF)
+    }
+}
