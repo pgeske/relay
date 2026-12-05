@@ -645,10 +645,13 @@ private struct RelayThemeModifier: ViewModifier {
         // across System ↔ custom theme changes (preserving scroll position and sheet state).
         switch surface {
         case .window:
-            styled.containerBackground(
-                theme.isCustom ? AnyShapeStyle(theme.canvasBackground) : AnyShapeStyle(.windowBackground),
-                for: .window
-            )
+            styled
+                .containerBackground(
+                    theme.isCustom ? AnyShapeStyle(theme.canvasBackground) : AnyShapeStyle(.windowBackground),
+                    for: .window
+                )
+                // Hide AppKit's opaque system titlebar/toolbar strip so custom themes flow seamlessly to the top edge.
+                .toolbarBackgroundVisibility(theme.isCustom ? .hidden : .automatic, for: .windowToolbar)
         case .presented:
             styled.presentationBackground(
                 theme.isCustom ? AnyShapeStyle(theme.canvasBackground) : AnyShapeStyle(.regularMaterial)
