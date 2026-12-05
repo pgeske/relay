@@ -47,7 +47,7 @@ export function isLocalRequest(req: IncomingMessage): boolean {
   return loopback && (host === "localhost" || host === "127.0.0.1" || host === "[::1]");
 }
 
-export type BoardActionResult = { status: number; message: string };
+export type BoardActionResult = { status: number; message: string; silent?: boolean };
 
 export interface ReviewPromptOptions {
   /** True when relay triggered the review proactively rather than a manual click on the board. */
@@ -335,13 +335,29 @@ export async function promptSession(sessionFile: string, live: { paneId: string;
   return !live;
 }
 
-/** Shows a session in your terminal: switches relay to its tab, or reopens it in a new one. Returns what it did, in words. */
-export async function showSession(sessionFile: string, live: { windowId: string } | null, name: string): Promise<string> {
-  if (live) await selectWindow(live.windowId);
-  else await reopen(sessionFile, true);
+export interface ShowSessionDeps {
+  selectWindow?: (windowId: string) => Promise<void>;
+  reopen?: (sessionFile: string, focus: boolean) => Promise<string>;
+  bringToFront?: () => Promise<boolean>;
+}
+
+/** Shows a session in your terminal: switches relay to its tab, or reopens it in a new one. */
+export async function showSession(
+  sessionFile: string,
+  live: { windowId: string } | null,
+  name: string,
+  deps: ShowSessionDeps = {},
+): Promise<BoardActionResult> {
+  if (live) await (deps.selectWindow ?? selectWindow)(live.windowId);
+  else await (deps.reopen ?? reopen)(sessionFile, true);
   // The tab already switched, so a terminal we can't raise only costs you an app switch.
-  await bringRelayTerminalToFront().catch((error) => console.error(`relay board: couldn't bring the terminal forward: ${error}`));
-  return live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
+  const raised = await (deps.bringToFront ?? bringRelayTerminalToFront)().catch((error) => {
+    console.error(`relay board: couldn't bring the terminal forward: ${error}`);
+    return false;
+  });
+  const base = live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
+  const message = raised ? base : `${base} — switch to your terminal to see it`;
+  return { status: 200, message, silent: raised };
 }
 
 /**
@@ -391,7 +407,7 @@ export async function runBoardAction(action: string, prRef: string): Promise<Boa
   if (!card.live && !existsSync(owner.sessionFile)) return { status: 410, message: `"${name}" no longer exists` };
 
   try {
-    if (action === "open") return { status: 200, message: await showSession(owner.sessionFile, card.live, name) };
+    if (action === "open") return await showSession(owner.sessionFile, card.live, name);
     if (action === "refresh") {
       if (card.live?.status === "working") {
         const message = `"${name}" is working, so relay read its session: ${await refreshWorkingSession(owner.sessionFile)}`;

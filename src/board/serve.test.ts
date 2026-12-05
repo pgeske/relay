@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IncomingMessage } from "node:http";
 import { approvalState } from "./lanes.ts";
-import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, reviewPrompt, runBoardAction } from "./serve.ts";
+import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, reviewPrompt, runBoardAction, showSession } from "./serve.ts";
 import type { ApprovalAsk } from "./store.ts";
 
 function request(remoteAddress: string, host: string): IncomingMessage {
@@ -130,5 +130,43 @@ describe("proactive review, fix-ci, and feedback prompts", () => {
     expect(fb).toContain("Relay automatically started addressing reviewer feedback");
     expect(fb).toContain("don't post anything on GitHub");
     expect(fb).toContain("run a reviewer agent on the updated commit");
+  });
+});
+
+describe("showSession", () => {
+  test("marks the reply silent when the terminal comes to the front", async () => {
+    const selected: string[] = [];
+    const result = await showSession("/tmp/s.jsonl", { windowId: "@1" }, "Fix cache", {
+      selectWindow: async (id) => {
+        selected.push(id);
+      },
+      bringToFront: async () => true,
+    });
+    expect(selected).toEqual(["@1"]);
+    expect(result).toEqual({ status: 200, message: 'Switched relay to "Fix cache"', silent: true });
+  });
+
+  test("keeps feedback with a hint when no terminal is attached or raising it fails", async () => {
+    const notAttached = await showSession("/tmp/s.jsonl", { windowId: "@1" }, "Fix cache", {
+      selectWindow: async () => {},
+      bringToFront: async () => false,
+    });
+    expect(notAttached).toEqual({
+      status: 200,
+      message: 'Switched relay to "Fix cache" — switch to your terminal to see it',
+      silent: false,
+    });
+
+    const reopened = await showSession("/tmp/s.jsonl", null, "Fix cache", {
+      reopen: async () => "%2",
+      bringToFront: async () => {
+        throw new Error("open failed");
+      },
+    });
+    expect(reopened).toEqual({
+      status: 200,
+      message: 'Reopened "Fix cache" in a new relay tab — switch to your terminal to see it',
+      silent: false,
+    });
   });
 });

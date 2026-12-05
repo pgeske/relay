@@ -364,8 +364,9 @@ final class BoardModel {
                 plan = taskColumns.lazy.flatMap(\.cards).first { $0.id == id }?.plan?.revision
             }
             let result = try await client.perform(action.action, on: target, plan: plan)
-            // Opening a session already brings the terminal forward; only toast if it failed.
-            if !result.ok || !["open", "open-session"].contains(action.action) {
+            // Opening a session already brings the terminal forward; only toast if it failed or couldn't raise it.
+            let silent = result.silent ?? ["open", "open-session"].contains(action.action)
+            if !result.ok || !silent {
                 toast = Toast(message: result.message, failed: !result.ok)
             }
             if result.ok, ["ship", "done"].contains(action.action), case .task = target {
