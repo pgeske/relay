@@ -39,6 +39,7 @@ struct ActionResult: Sendable {
     var ok: Bool
     var status: Int
     var message: String
+    var openedSession = false
     /// Whether the server confirmed the action's feedback is already visible (e.g. terminal raised).
     var silent = false
 }
@@ -121,23 +122,28 @@ struct BoardClient: Sendable {
 
     /// Runs one of a card's controls. The server answers every outcome with a sentence to show,
     /// so only failing to reach it throws. `plan` names the plan an Approve Plan is for.
-    func perform(_ action: String, on target: ActionTarget, plan: String? = nil, prerequisite: Int? = nil, title: String? = nil) async throws -> ActionResult {
+    func perform(_ action: String, on target: ActionTarget, plan: String? = nil, prerequisite: Int? = nil, title: String? = nil, focusTerminal: Bool? = nil) async throws -> ActionResult {
         let path: String
         let body: Data
         switch target {
         case .pr(let ref):
             path = "api/board/actions/\(action)"
-            body = try JSONSerialization.data(withJSONObject: ["pr": ref])
+            var fields: [String: Any] = ["pr": ref]
+            if let focusTerminal { fields["focusTerminal"] = focusTerminal }
+            body = try JSONSerialization.data(withJSONObject: fields)
         case .task(let id):
             path = "api/board/tasks/actions/\(action)"
             var fields: [String: Any] = ["task": id]
             if let plan { fields["plan"] = plan }
             if let prerequisite { fields["prerequisite"] = prerequisite }
             if let title { fields["title"] = title }
+            if let focusTerminal { fields["focusTerminal"] = focusTerminal }
             body = try JSONSerialization.data(withJSONObject: fields)
         case .session(let file):
             path = "api/board/tasks/actions/\(action)"
-            body = try JSONSerialization.data(withJSONObject: ["session": file])
+            var fields: [String: Any] = ["session": file]
+            if let focusTerminal { fields["focusTerminal"] = focusTerminal }
+            body = try JSONSerialization.data(withJSONObject: fields)
         }
         return try await post(path, body: body)
     }
@@ -161,7 +167,13 @@ struct BoardClient: Sendable {
         let ok = (200..<300).contains(response.statusCode)
         let fallback = ok ? "Done" : "Something went wrong (HTTP \(response.statusCode))"
         let reply = Self.reply(in: data)
-        return ActionResult(ok: ok, status: response.statusCode, message: reply?.message ?? reply?.error ?? fallback, silent: reply?.silent ?? false)
+        return ActionResult(
+            ok: ok,
+            status: response.statusCode,
+            message: reply?.message ?? reply?.error ?? fallback,
+            openedSession: reply?.openedSession ?? false,
+            silent: reply?.silent ?? false
+        )
     }
 
     func send(_ path: String, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
@@ -196,7 +208,7 @@ struct BoardClient: Sendable {
         return request
     }
 
-    struct Reply: Decodable { let message: String?; let error: String?; let silent: Bool? }
+    struct Reply: Decodable { let message: String?; let error: String?; let silent: Bool?; let openedSession: Bool? }
 
     static func reply(in data: Data) -> Reply? {
         try? JSONDecoder().decode(Reply.self, from: data)

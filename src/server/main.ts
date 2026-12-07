@@ -322,7 +322,11 @@ function sendImage(res: ServerResponse, image: { bytes: Buffer; contentType: str
 
 function actionPayload(result: BoardActionResult): Record<string, unknown> {
   if (result.status >= 300) return { error: result.message };
-  return result.silent === undefined ? { message: result.message } : { message: result.message, silent: result.silent };
+  return {
+    message: result.message,
+    ...(result.silent === undefined ? {} : { silent: result.silent }),
+    ...(result.openedSession ? { openedSession: true } : {}),
+  };
 }
 
 /**
@@ -352,13 +356,13 @@ async function routeBoard(req: IncomingMessage, res: ServerResponse, url: URL, r
     return;
   }
   if (req.method !== "POST") throw new HttpError(405, "method not allowed");
-  let pr: string;
+  let actionBody: { pr: string; focusTerminal?: boolean };
   try {
-    pr = await readActionBody(req);
+    actionBody = await readActionBody(req);
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : "bad request");
   }
-  const result = await runBoardAction(rest[1], pr);
+  const result = await runBoardAction(rest[1], actionBody.pr, { focusTerminal: actionBody.focusTerminal });
   sendJson(res, result.status, actionPayload(result));
 }
 
@@ -385,6 +389,7 @@ async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: strin
         session: typeof body.session === "string" ? body.session : undefined,
         plan: typeof body.plan === "string" ? body.plan : undefined,
         title: typeof body.title === "string" ? body.title : undefined,
+        focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
       });
   sendJson(res, result.status, actionPayload(result));
 }

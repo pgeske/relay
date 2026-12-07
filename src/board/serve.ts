@@ -47,7 +47,7 @@ export function isLocalRequest(req: IncomingMessage): boolean {
   return loopback && (host === "localhost" || host === "127.0.0.1" || host === "[::1]");
 }
 
-export type BoardActionResult = { status: number; message: string; silent?: boolean };
+export type BoardActionResult = { status: number; message: string; silent?: boolean; openedSession?: boolean };
 
 export interface ReviewPromptOptions {
   /** True when relay triggered the review proactively rather than a manual click on the board. */
@@ -335,7 +335,9 @@ export async function promptSession(sessionFile: string, live: { paneId: string;
   return !live;
 }
 
-export interface ShowSessionDeps {
+export interface ShowSessionOptions {
+  /** False when Relay's own embedded terminal is about to display the session, so no external terminal app gets raised. */
+  focusTerminal?: boolean;
   selectWindow?: (windowId: string) => Promise<void>;
   reopen?: (sessionFile: string, focus: boolean) => Promise<{ paneId: string; sessionName: string }>;
   bringToFront?: (sessionName?: string) => Promise<boolean>;
@@ -346,23 +348,24 @@ export async function showSession(
   sessionFile: string,
   live: { windowId: string; sessionName?: string } | null,
   name: string,
-  deps: ShowSessionDeps = {},
+  options: ShowSessionOptions = {},
 ): Promise<BoardActionResult> {
   let tmuxSession: string | undefined;
   if (live) {
-    await (deps.selectWindow ?? selectWindow)(live.windowId);
+    await (options.selectWindow ?? selectWindow)(live.windowId);
     tmuxSession = live.sessionName;
   } else {
-    tmuxSession = (await (deps.reopen ?? reopen)(sessionFile, true)).sessionName;
+    tmuxSession = (await (options.reopen ?? reopen)(sessionFile, true)).sessionName;
   }
+  const base = live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
+  if (options.focusTerminal === false) return { status: 200, message: base, silent: true, openedSession: true };
   // The tab already switched, so a terminal we can't raise only costs you an app switch.
-  const raised = await (deps.bringToFront ?? bringRelayTerminalToFront)(tmuxSession).catch((error) => {
+  const raised = await (options.bringToFront ?? bringRelayTerminalToFront)(tmuxSession).catch((error) => {
     console.error(`relay board: couldn't bring the terminal forward: ${error}`);
     return false;
   });
-  const base = live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
   const message = raised ? base : `${base} — switch to your terminal; if Relay isn't open there, run \`relay\` to attach`;
-  return { status: 200, message, silent: raised };
+  return { status: 200, message, silent: raised, openedSession: true };
 }
 
 /**
@@ -372,7 +375,7 @@ export async function showSession(
  * what the card is missing, or, while it's busy, has relay's watcher read it. `close` closes the PR
  * on GitHub, and `skip-review` and `require-review` change whether it waits on an agent review; those need no session.
  */
-export async function runBoardAction(action: string, prRef: string): Promise<BoardActionResult> {
+export async function runBoardAction(action: string, prRef: string, options: { focusTerminal?: boolean } = {}): Promise<BoardActionResult> {
   if (!isBoardAction(action)) return { status: 404, message: `no such action: ${action}` };
   const { repo, number } = parsePrRef(prRef);
   if (action === "close") {
@@ -415,7 +418,7 @@ export async function runBoardAction(action: string, prRef: string): Promise<Boa
   try {
     if (action === "open") {
       const pane = live.get(owner.sessionFile);
-      return await showSession(owner.sessionFile, pane ? { windowId: pane.windowId, sessionName: pane.sessionName } : null, name);
+      return await showSession(owner.sessionFile, pane ? { windowId: pane.windowId, sessionName: pane.sessionName } : null, name, options);
     }
     if (action === "refresh") {
       if (card.live?.status === "working") {
@@ -475,15 +478,18 @@ function runningRequest(repo: string, number: number, approval: ApprovalState, l
   }
 }
 
-/** Reads an action's small JSON body: `{ "pr": "owner/repo#12" }`. */
-export async function readActionBody(req: IncomingMessage): Promise<string> {
+/** Reads an action's small JSON body: `{ "pr": "owner/repo#12", "focusTerminal"?: false }`. */
+export async function readActionBody(req: IncomingMessage): Promise<{ pr: string; focusTerminal?: boolean }> {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
     if (raw.length > MAX_ACTION_BODY_BYTES) throw new Error("request body too large");
   }
-  const body = JSON.parse(raw || "{}") as { pr?: unknown };
+  const body = JSON.parse(raw || "{}") as { pr?: unknown; focusTerminal?: unknown };
   if (typeof body.pr !== "string") throw new Error("missing pr");
   parsePrRef(body.pr);
-  return body.pr;
+  return {
+    pr: body.pr,
+    focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
+  };
 }

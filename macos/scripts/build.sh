@@ -24,18 +24,26 @@ app="$build/$name.app"
 
 if [[ -n "$zip" ]]; then archs=(arm64 x86_64); else archs=("$(uname -m)"); fi
 binaries=()
+resource_dir=""
 for arch in "${archs[@]}"; do
   triple="$arch-apple-macosx26.0"
   swift build -c release --package-path "$macos" --triple "$triple"
-  bin="$(swift build -c release --package-path "$macos" --triple "$triple" --show-bin-path)/Relay"
-  cp "$bin" "$build/Relay-$arch"
+  bin_dir="$(swift build -c release --package-path "$macos" --triple "$triple" --show-bin-path)"
+  cp "$bin_dir/Relay" "$build/Relay-$arch"
   binaries+=("$build/Relay-$arch")
+  resource_dir="$bin_dir"
 done
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Relay"
 sed "s/__VERSION__/$version/g" "$macos/Info.plist" > "$app/Contents/Info.plist"
+
+# Bundle SwiftPM resource bundles (GhosttyTerminal's terminfo and shell-integration) into Contents/Resources.
+for bundle in "$resource_dir"/*.bundle; do
+  [[ -e "$bundle" ]] || continue
+  ditto "$bundle" "$app/Contents/Resources/$(basename "$bundle")"
+done
 
 # The iPhone app's icon, on the macOS icon grid.
 iconset="$build/AppIcon.iconset"
