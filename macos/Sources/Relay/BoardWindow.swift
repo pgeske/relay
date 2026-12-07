@@ -125,33 +125,19 @@ private struct Sidebar: View {
     @Binding var selection: SidebarItem?
     @Environment(BoardModel.self) private var model
 
+    private var openPRCount: Int {
+        model.lanes.filter { $0.id != "merged" }.reduce(0) { $0 + $1.cards.count }
+    }
+
     var body: some View {
         let theme = ThemeStore.shared.current
-        List(selection: $selection) {
-            Section {
-                Label("Tasks", systemImage: "checklist")
-                    .badge(model.tasksWaitingOnYou)
-                    .tag(SidebarItem.tasks)
-                Label("Sessions", systemImage: "terminal")
-                    .tag(SidebarItem.sessions)
-            }
-            Section("Pull Requests") {
-                Label("All Lanes", systemImage: "rectangle.grid.1x2")
-                    .badge(model.lanes.filter { $0.id != "merged" }.reduce(0) { $0 + $1.cards.count })
-                    .tag(SidebarItem.all)
-                ForEach(model.lanes) { lane in
-                    Label {
-                        Text(lane.title)
-                    } icon: {
-                        Image(systemName: lane.symbol).foregroundStyle(lane.tint)
-                    }
-                    .badge(lane.cards.count)
-                    .tag(SidebarItem.lane(lane.id))
-                }
+        Group {
+            if theme.isCustom {
+                themedList(theme: theme)
+            } else {
+                systemList
             }
         }
-        .scrollContentBackground(theme.isCustom ? .hidden : .automatic)
-        .background(theme.isCustom ? theme.sidebarBackground : .clear, ignoresSafeAreaEdges: .all)
         .safeAreaInset(edge: .bottom) {
             if model.tasksWaitingOnYou > 0 || model.prsWaitingOnYou > 0 {
                 VStack(alignment: .leading, spacing: 6) {
@@ -169,6 +155,133 @@ private struct Sidebar: View {
                 .padding(.bottom, 14)
             }
         }
+        .background(theme.isCustom ? theme.sidebarBackground : .clear, ignoresSafeAreaEdges: .all)
+    }
+
+    private var systemList: some View {
+        List(selection: $selection) {
+            Section {
+                Label("Tasks", systemImage: "checklist")
+                    .badge(model.tasksWaitingOnYou)
+                    .tag(SidebarItem.tasks)
+                Label("Sessions", systemImage: "terminal")
+                    .tag(SidebarItem.sessions)
+            }
+            Section("Pull Requests") {
+                Label("All Lanes", systemImage: "rectangle.grid.1x2")
+                    .badge(openPRCount)
+                    .tag(SidebarItem.all)
+                ForEach(model.lanes) { lane in
+                    Label {
+                        Text(lane.title)
+                    } icon: {
+                        Image(systemName: lane.symbol).foregroundStyle(lane.tint)
+                    }
+                    .badge(lane.cards.count)
+                    .tag(SidebarItem.lane(lane.id))
+                }
+            }
+        }
+    }
+
+    /// Custom-themed sidebar using palette-matched selection pills instead of AppKit's
+    /// unemphasized gray list selection (which loses focus whenever the terminal is active).
+    private func themedList(theme: AppTheme) -> some View {
+        let active = selection ?? .tasks
+        let spacing = Zoom.shared.spacingScale
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 2 * spacing) {
+                SidebarRow(
+                    title: "Tasks",
+                    symbol: "checklist",
+                    badge: model.tasksWaitingOnYou,
+                    isSelected: active == .tasks
+                ) { selection = .tasks }
+
+                SidebarRow(
+                    title: "Sessions",
+                    symbol: "terminal",
+                    isSelected: active == .sessions
+                ) { selection = .sessions }
+
+                Text("Pull Requests")
+                    .font(.zoomed(.subheadline).weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                    .padding(.horizontal, 10 * spacing)
+                    .padding(.top, 14 * spacing)
+                    .padding(.bottom, 4 * spacing)
+
+                SidebarRow(
+                    title: "All Lanes",
+                    symbol: "rectangle.grid.1x2",
+                    badge: openPRCount,
+                    isSelected: active == .all
+                ) { selection = .all }
+
+                ForEach(model.lanes) { lane in
+                    SidebarRow(
+                        title: lane.title,
+                        symbol: lane.symbol,
+                        iconTint: lane.tint,
+                        badge: lane.cards.count,
+                        isSelected: active == .lane(lane.id)
+                    ) { selection = .lane(lane.id) }
+                }
+            }
+            .padding(.horizontal, 10 * spacing)
+            .padding(.vertical, 6 * spacing)
+        }
+    }
+}
+
+private struct SidebarRow: View {
+    let title: String
+    let symbol: String
+    var iconTint: Color? = nil
+    var badge: Int = 0
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        let theme = ThemeStore.shared.current
+        let zoom = Zoom.shared.scale
+        let spacing = Zoom.shared.spacingScale
+        let iconColor = iconTint ?? (isSelected ? theme.accent : theme.primaryText)
+        let cornerRadius = min(10, 8 * spacing)
+
+        Button(action: action) {
+            HStack(spacing: 8 * spacing) {
+                Image(systemName: symbol)
+                    .foregroundStyle(iconColor)
+                    .frame(width: 20 * zoom, alignment: .center)
+
+                Text(title)
+                    .font(.zoomed(.body).weight(isSelected ? .medium : .regular))
+                    .foregroundStyle(theme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                if badge > 0 {
+                    Text("\(badge)")
+                        .font(.zoomed(.callout).monospacedDigit())
+                        .foregroundStyle(isSelected ? theme.primaryText.opacity(0.85) : theme.secondaryText)
+                }
+            }
+            .padding(.horizontal, 10 * spacing)
+            .padding(.vertical, 6 * spacing)
+            .background(
+                isSelected ? theme.sidebarSelection : (hovering ? theme.hoverFill : .clear),
+                in: .rect(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
