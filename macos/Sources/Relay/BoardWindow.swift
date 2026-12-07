@@ -173,7 +173,7 @@ private struct Sidebar: View {
                     }
                 }
                 .font(.zoomed(.callout).weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.sidebarSecondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
                 .padding(.bottom, 14)
@@ -245,37 +245,41 @@ private struct SidebarSelectionStyleBridge: NSViewRepresentable {
         }
 
         func invalidate() {
+            restoreAndStopObserving()
+        }
+
+        private func restoreAndStopObserving() {
             observation?.invalidate()
             observation = nil
             if let tv = observedTableView, let originalStyle {
-                tv.selectionHighlightStyle = originalStyle
-                tv.enumerateAvailableRowViews { rowView, _ in
-                    rowView.selectionHighlightStyle = originalStyle
-                }
+                applyStyle(originalStyle, to: tv)
             }
             observedTableView = nil
+            originalStyle = nil
         }
 
         private func sync(from anchor: NSView) {
+            guard suppress else {
+                // In System mode, restore once and stop observing so AppKit owns the highlight style.
+                restoreAndStopObserving()
+                return
+            }
             guard let tv = findSidebarTableView(from: anchor) else { return }
             if observedTableView !== tv {
-                observation?.invalidate()
+                restoreAndStopObserving()
                 observedTableView = tv
-                if tv.selectionHighlightStyle != .none {
-                    originalStyle = tv.selectionHighlightStyle
-                }
+                originalStyle = tv.selectionHighlightStyle
                 observation = tv.observe(\.selectionHighlightStyle, options: [.new]) { [weak self] tableView, _ in
                     Task { @MainActor in
-                        guard let self else { return }
-                        self.apply(to: tableView)
+                        guard let self, self.suppress, self.observedTableView === tableView else { return }
+                        self.applyStyle(.none, to: tableView)
                     }
                 }
             }
-            apply(to: tv)
+            applyStyle(.none, to: tv)
         }
 
-        private func apply(to tv: NSTableView) {
-            let target: NSTableView.SelectionHighlightStyle = suppress ? .none : (originalStyle ?? .regular)
+        private func applyStyle(_ target: NSTableView.SelectionHighlightStyle, to tv: NSTableView) {
             if tv.selectionHighlightStyle != target {
                 tv.selectionHighlightStyle = target
             }
