@@ -10,11 +10,12 @@ enum SidebarItem: Hashable {
 
 struct BoardWindow: View {
     @Environment(BoardModel.self) private var model
+    @State private var browsingSidebar = false
 
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            Sidebar(selection: $model.section)
+            Sidebar(selection: $model.section, browsingSidebar: $browsingSidebar)
                 .navigationSplitViewColumnWidth(min: 190 * zoom, ideal: 215 * zoom, max: 280 * zoom)
         } detail: {
             BoardContent(selection: model.section ?? .tasks)
@@ -69,7 +70,9 @@ struct BoardWindow: View {
         }
         // Keep the embedded terminal's rendering and focus aligned with the active view and modal sheets.
         .onChange(of: model.section) { _, next in
-            model.terminal.setVisible(next == .sessions, focus: !hasModalOverlay)
+            let shouldFocus = !hasModalOverlay && !browsingSidebar
+            browsingSidebar = false
+            model.terminal.setVisible(next == .sessions, focus: shouldFocus)
         }
         .onChange(of: hasModalOverlay) { _, presenting in
             guard model.section == .sessions else { return }
@@ -123,6 +126,7 @@ struct BoardWindow: View {
 
 private struct Sidebar: View {
     @Binding var selection: SidebarItem?
+    @Binding var browsingSidebar: Bool
     @Environment(BoardModel.self) private var model
     @FocusState private var sidebarFocused: Bool
 
@@ -190,52 +194,78 @@ private struct Sidebar: View {
     private func themedList(theme: AppTheme) -> some View {
         let active = selection ?? .tasks
         let spacing = Zoom.shared.spacingScale
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 2 * spacing) {
-                SidebarRow(
-                    title: "Tasks",
-                    symbol: "checklist",
-                    badge: model.tasksWaitingOnYou,
-                    isSelected: active == .tasks
-                ) { select(.tasks) }
-
-                SidebarRow(
-                    title: "Sessions",
-                    symbol: "terminal",
-                    isSelected: active == .sessions
-                ) { model.showSessions() }
-
-                Text("Pull Requests")
-                    .font(.zoomed(.subheadline).weight(.semibold))
-                    .foregroundStyle(theme.sidebarSecondaryText)
-                    .padding(.horizontal, 10 * spacing)
-                    .padding(.top, 14 * spacing)
-                    .padding(.bottom, 4 * spacing)
-
-                SidebarRow(
-                    title: "All Lanes",
-                    symbol: "rectangle.grid.1x2",
-                    badge: openPRCount,
-                    isSelected: active == .all
-                ) { select(.all) }
-
-                ForEach(model.lanes) { lane in
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2 * spacing) {
                     SidebarRow(
-                        title: lane.title,
-                        symbol: lane.symbol,
-                        iconTint: lane.tint,
-                        badge: lane.cards.count,
-                        isSelected: active == .lane(lane.id)
-                    ) { select(.lane(lane.id)) }
+                        title: "Tasks",
+                        symbol: "checklist",
+                        badge: model.tasksWaitingOnYou,
+                        isSelected: active == .tasks,
+                        isFocused: sidebarFocused
+                    ) { select(.tasks) }
+                    .id(SidebarItem.tasks)
+
+                    SidebarRow(
+                        title: "Sessions",
+                        symbol: "terminal",
+                        isSelected: active == .sessions,
+                        isFocused: sidebarFocused
+                    ) {
+                        browsingSidebar = false
+                        model.showSessions()
+                    }
+                    .id(SidebarItem.sessions)
+
+                    Text("Pull Requests")
+                        .font(.zoomed(.subheadline).weight(.semibold))
+                        .foregroundStyle(theme.sidebarSecondaryText)
+                        .padding(.horizontal, 10 * spacing)
+                        .padding(.top, 14 * spacing)
+                        .padding(.bottom, 4 * spacing)
+
+                    SidebarRow(
+                        title: "All Lanes",
+                        symbol: "rectangle.grid.1x2",
+                        badge: openPRCount,
+                        isSelected: active == .all,
+                        isFocused: sidebarFocused
+                    ) { select(.all) }
+                    .id(SidebarItem.all)
+
+                    ForEach(model.lanes) { lane in
+                        let item = SidebarItem.lane(lane.id)
+                        SidebarRow(
+                            title: lane.title,
+                            symbol: lane.symbol,
+                            iconTint: lane.tint,
+                            badge: lane.cards.count,
+                            isSelected: active == item,
+                            isFocused: sidebarFocused
+                        ) { select(item) }
+                        .id(item)
+                    }
+                }
+                .padding(.horizontal, 10 * spacing)
+                .padding(.vertical, 6 * spacing)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($sidebarFocused)
+            .onMoveCommand { moveSelection($0) }
+            .onKeyPress(.return) {
+                guard (selection ?? .tasks) == .sessions else { return .ignored }
+                browsingSidebar = false
+                model.showSessions()
+                return .handled
+            }
+            .onChange(of: selection) { _, next in
+                guard let next else { return }
+                withAnimation(.easeOut(duration: 0.12)) {
+                    proxy.scrollTo(next)
                 }
             }
-            .padding(.horizontal, 10 * spacing)
-            .padding(.vertical, 6 * spacing)
         }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($sidebarFocused)
-        .onMoveCommand { moveSelection($0) }
     }
 
     private var orderedItems: [SidebarItem] {
@@ -243,6 +273,7 @@ private struct Sidebar: View {
     }
 
     private func select(_ item: SidebarItem) {
+        browsingSidebar = false
         selection = item
         sidebarFocused = true
     }
@@ -252,13 +283,16 @@ private struct Sidebar: View {
         guard !items.isEmpty else { return }
         let current = selection ?? .tasks
         guard let index = items.firstIndex(of: current) else {
+            browsingSidebar = true
             selection = items.first
             return
         }
         switch direction {
         case .up where index > 0:
+            browsingSidebar = true
             selection = items[index - 1]
         case .down where index + 1 < items.count:
+            browsingSidebar = true
             selection = items[index + 1]
         default:
             break
@@ -272,6 +306,7 @@ private struct SidebarRow: View {
     var iconTint: Color? = nil
     var badge: Int = 0
     let isSelected: Bool
+    let isFocused: Bool
     let action: () -> Void
 
     @State private var hovering = false
@@ -309,6 +344,12 @@ private struct SidebarRow: View {
                 isSelected ? theme.sidebarSelection : (hovering ? theme.hoverFill : .clear),
                 in: .rect(cornerRadius: cornerRadius, style: .continuous)
             )
+            .overlay {
+                if isSelected && isFocused {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(theme.accent.opacity(0.85), lineWidth: 1.5)
+                }
+            }
             .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
