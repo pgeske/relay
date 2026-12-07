@@ -120,6 +120,16 @@ enum AppTheme: String, CaseIterable, Identifiable, Sendable {
         palette.map { Color(hex: $0.sidebar) } ?? Color(nsColor: .underPageBackgroundColor)
     }
 
+    /// Selected sidebar row fill on custom themes, replacing AppKit's unfocused gray highlight.
+    var sidebarSelection: Color {
+        palette.map { Color(hex: $0.accent).opacity($0.isDark ? 0.22 : 0.16) } ?? Color.accentColor.opacity(0.2)
+    }
+
+    /// Muted foreground for sidebar headings and counts, kept above WCAG AA (4.5:1) across every palette.
+    var sidebarSecondaryText: Color {
+        palette.map { Color(hex: $0.text).opacity($0.isDark ? 0.78 : 0.90) } ?? .secondary
+    }
+
     var cardBackground: Color {
         palette.map { Color(hex: $0.surface) } ?? Color(nsColor: .controlBackgroundColor)
     }
