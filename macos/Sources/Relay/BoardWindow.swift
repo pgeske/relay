@@ -124,6 +124,7 @@ struct BoardWindow: View {
 private struct Sidebar: View {
     @Binding var selection: SidebarItem?
     @Environment(BoardModel.self) private var model
+    @FocusState private var sidebarFocused: Bool
 
     private var openPRCount: Int {
         model.lanes.filter { $0.id != "merged" }.reduce(0) { $0 + $1.cards.count }
@@ -149,7 +150,7 @@ private struct Sidebar: View {
                     }
                 }
                 .font(.zoomed(.callout).weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.sidebarSecondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
                 .padding(.bottom, 14)
@@ -196,17 +197,17 @@ private struct Sidebar: View {
                     symbol: "checklist",
                     badge: model.tasksWaitingOnYou,
                     isSelected: active == .tasks
-                ) { selection = .tasks }
+                ) { select(.tasks) }
 
                 SidebarRow(
                     title: "Sessions",
                     symbol: "terminal",
                     isSelected: active == .sessions
-                ) { selection = .sessions }
+                ) { model.showSessions() }
 
                 Text("Pull Requests")
                     .font(.zoomed(.subheadline).weight(.semibold))
-                    .foregroundStyle(theme.secondaryText)
+                    .foregroundStyle(theme.sidebarSecondaryText)
                     .padding(.horizontal, 10 * spacing)
                     .padding(.top, 14 * spacing)
                     .padding(.bottom, 4 * spacing)
@@ -216,7 +217,7 @@ private struct Sidebar: View {
                     symbol: "rectangle.grid.1x2",
                     badge: openPRCount,
                     isSelected: active == .all
-                ) { selection = .all }
+                ) { select(.all) }
 
                 ForEach(model.lanes) { lane in
                     SidebarRow(
@@ -225,11 +226,42 @@ private struct Sidebar: View {
                         iconTint: lane.tint,
                         badge: lane.cards.count,
                         isSelected: active == .lane(lane.id)
-                    ) { selection = .lane(lane.id) }
+                    ) { select(.lane(lane.id)) }
                 }
             }
             .padding(.horizontal, 10 * spacing)
             .padding(.vertical, 6 * spacing)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .focused($sidebarFocused)
+        .onMoveCommand { moveSelection($0) }
+    }
+
+    private var orderedItems: [SidebarItem] {
+        [.tasks, .sessions, .all] + model.lanes.map { .lane($0.id) }
+    }
+
+    private func select(_ item: SidebarItem) {
+        selection = item
+        sidebarFocused = true
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        let items = orderedItems
+        guard !items.isEmpty else { return }
+        let current = selection ?? .tasks
+        guard let index = items.firstIndex(of: current) else {
+            selection = items.first
+            return
+        }
+        switch direction {
+        case .up where index > 0:
+            selection = items[index - 1]
+        case .down where index + 1 < items.count:
+            selection = items[index + 1]
+        default:
+            break
         }
     }
 }
@@ -268,7 +300,7 @@ private struct SidebarRow: View {
                 if badge > 0 {
                     Text("\(badge)")
                         .font(.zoomed(.callout).monospacedDigit())
-                        .foregroundStyle(isSelected ? theme.primaryText.opacity(0.85) : theme.secondaryText)
+                        .foregroundStyle(isSelected ? theme.primaryText : theme.sidebarSecondaryText)
                 }
             }
             .padding(.horizontal, 10 * spacing)
