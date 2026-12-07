@@ -131,6 +131,8 @@ private struct Sidebar: View {
     let hasModalOverlay: Bool
     @Environment(BoardModel.self) private var model
     @FocusState private var sidebarFocused: Bool
+    @State private var typeQuery = ""
+    @State private var lastTypeAt: Date = .distantPast
 
     private var openPRCount: Int {
         model.lanes.filter { $0.id != "merged" }.reduce(0) { $0 + $1.cards.count }
@@ -255,9 +257,13 @@ private struct Sidebar: View {
             .focusEffectDisabled()
             .focused($sidebarFocused)
             .onChange(of: sidebarFocused) { _, focused in
-                // Only clear sidebar-browsing when focus moves elsewhere inside the active window
-                // (e.g. clicking the terminal), not when switching apps or opening a modal sheet.
-                if !focused && !hasModalOverlay && NSApp.isActive {
+                if focused {
+                    if (selection ?? .tasks) == .sessions {
+                        browsingSidebar = true
+                    }
+                } else if !hasModalOverlay && NSApp.isActive {
+                    // Only clear sidebar-browsing when focus moves elsewhere inside the active window
+                    // (e.g. clicking the terminal), not when switching apps or opening a modal sheet.
                     browsingSidebar = false
                 }
             }
@@ -273,6 +279,7 @@ private struct Sidebar: View {
                 model.showSessions()
                 return .handled
             }
+            .onKeyPress(phases: .down) { handleTypeSelect($0) }
             .onAppear {
                 if let current = selection {
                     proxy.scrollTo(current)
@@ -287,8 +294,9 @@ private struct Sidebar: View {
         }
     }
 
-    private var orderedItems: [SidebarItem] {
-        [.tasks, .sessions, .all] + model.lanes.map { .lane($0.id) }
+    private var orderedRows: [(item: SidebarItem, title: String)] {
+        [(.tasks, "Tasks"), (.sessions, "Sessions"), (.all, "All Lanes")]
+            + model.lanes.map { (.lane($0.id), $0.title) }
     }
 
     private func select(_ item: SidebarItem) {
@@ -298,7 +306,7 @@ private struct Sidebar: View {
     }
 
     private func moveSelection(_ direction: MoveCommandDirection) {
-        let items = orderedItems
+        let items = orderedRows.map(\.item)
         guard !items.isEmpty else { return }
         let current = selection ?? .tasks
         guard let index = items.firstIndex(of: current) else {
@@ -316,6 +324,25 @@ private struct Sidebar: View {
         default:
             break
         }
+    }
+
+    private func handleTypeSelect(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.subtracting(.shift).isEmpty,
+              let ch = press.characters.first,
+              ch.isLetter || ch.isNumber || (ch == " " && !typeQuery.isEmpty)
+        else { return .ignored }
+        let now = Date()
+        if now.timeIntervalSince(lastTypeAt) > 0.8 {
+            typeQuery = ""
+        }
+        lastTypeAt = now
+        typeQuery.append(ch)
+        let query = typeQuery.lowercased()
+        if let match = orderedRows.first(where: { $0.title.lowercased().hasPrefix(query) }) {
+            browsingSidebar = true
+            selection = match.item
+        }
+        return .handled
     }
 }
 
