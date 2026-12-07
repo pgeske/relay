@@ -384,7 +384,7 @@ final class BoardModel {
                 if !["open", "open-session"].contains(action.action) {
                     toast = Toast(message: result.message, failed: false)
                 }
-            } else {
+            } else if !result.ok || !result.silent {
                 toast = Toast(message: result.message, failed: !result.ok)
             }
             if result.ok, ["ship", "done"].contains(action.action), case .task = target {

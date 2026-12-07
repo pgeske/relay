@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IncomingMessage } from "node:http";
 import { approvalState } from "./lanes.ts";
-import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, readActionBody, reviewPrompt, runBoardAction } from "./serve.ts";
+import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, readActionBody, reviewPrompt, runBoardAction, showSession } from "./serve.ts";
 import type { ApprovalAsk } from "./store.ts";
 
 function request(remoteAddress: string, host: string): IncomingMessage {
@@ -143,4 +143,66 @@ test("readActionBody preserves focusTerminal only when boolean", async () => {
   expect(await readActionBody(stream({ pr: "acme/api#1" }))).toEqual({ pr: "acme/api#1", focusTerminal: undefined });
   expect(await readActionBody(stream({ pr: "acme/api#1", focusTerminal: false }))).toEqual({ pr: "acme/api#1", focusTerminal: false });
   expect(await readActionBody(stream({ pr: "acme/api#1", focusTerminal: "no" }))).toEqual({ pr: "acme/api#1", focusTerminal: undefined });
+});
+
+describe("showSession", () => {
+  test("marks the reply silent when the terminal showing the target session comes to the front", async () => {
+    const selected: string[] = [];
+    const raisedSessions: Array<string | undefined> = [];
+    const result = await showSession("/tmp/s.jsonl", { windowId: "@1", sessionName: "omp" }, "Fix cache", {
+      selectWindow: async (id) => {
+        selected.push(id);
+      },
+      bringToFront: async (sessionName) => {
+        raisedSessions.push(sessionName);
+        return true;
+      },
+    });
+    expect(selected).toEqual(["@1"]);
+    expect(raisedSessions).toEqual(["omp"]);
+    expect(result).toEqual({ status: 200, message: 'Switched relay to "Fix cache"', silent: true, openedSession: true });
+  });
+
+  test("keeps feedback with a hint when no terminal is attached or raising it fails", async () => {
+    const notAttached = await showSession("/tmp/s.jsonl", { windowId: "@1", sessionName: "detached" }, "Fix cache", {
+      selectWindow: async () => {},
+      bringToFront: async () => false,
+    });
+    expect(notAttached).toEqual({
+      status: 200,
+      message: 'Switched relay to "Fix cache" — switch to your terminal; if Relay isn\'t open there, run `relay` to attach',
+      silent: false,
+      openedSession: true,
+    });
+
+    const raisedSessions: Array<string | undefined> = [];
+    const reopened = await showSession("/tmp/s.jsonl", null, "Fix cache", {
+      reopen: async () => ({ paneId: "%2", sessionName: "main" }),
+      bringToFront: async (sessionName) => {
+        raisedSessions.push(sessionName);
+        throw new Error("open failed");
+      },
+    });
+    expect(raisedSessions).toEqual(["main"]);
+    expect(reopened).toEqual({
+      status: 200,
+      message: 'Reopened "Fix cache" in a new relay tab — switch to your terminal; if Relay isn\'t open there, run `relay` to attach',
+      silent: false,
+      openedSession: true,
+    });
+  });
+
+  test("leaves external terminals alone when Relay's embedded terminal shows the session", async () => {
+    let raised = false;
+    const result = await showSession("/tmp/s.jsonl", { windowId: "@1", sessionName: "omp" }, "Fix cache", {
+      focusTerminal: false,
+      selectWindow: async () => {},
+      bringToFront: async () => {
+        raised = true;
+        return true;
+      },
+    });
+    expect(raised).toBe(false);
+    expect(result).toEqual({ status: 200, message: 'Switched relay to "Fix cache"', silent: true, openedSession: true });
+  });
 });

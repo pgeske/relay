@@ -39,7 +39,9 @@ struct ActionResult: Sendable {
     var ok: Bool
     var status: Int
     var message: String
-    var openedSession: Bool = false
+    var openedSession = false
+    /// Whether the server confirmed the action's feedback is already visible (e.g. terminal raised).
+    var silent = false
 }
 
 struct BoardClient: Sendable {
@@ -168,8 +170,9 @@ struct BoardClient: Sendable {
         return ActionResult(
             ok: ok,
             status: response.statusCode,
-            message: reply?.text ?? fallback,
-            openedSession: reply?.openedSession == true
+            message: reply?.message ?? reply?.error ?? fallback,
+            openedSession: reply?.openedSession ?? false,
+            silent: reply?.silent ?? false
         )
     }
 
@@ -205,20 +208,16 @@ struct BoardClient: Sendable {
         return request
     }
 
+    struct Reply: Decodable { let message: String?; let error: String?; let silent: Bool?; let openedSession: Bool? }
+
+    static func reply(in data: Data) -> Reply? {
+        try? JSONDecoder().decode(Reply.self, from: data)
+    }
+
     /// The `message` or `error` sentence of a server reply, whatever else it carries.
     static func message(in data: Data) -> String? {
-        reply(in: data)?.text
-    }
-
-    private struct ActionReply: Decodable {
-        let message: String?
-        let error: String?
-        let openedSession: Bool?
-        var text: String? { message ?? error }
-    }
-
-    private static func reply(in data: Data) -> ActionReply? {
-        try? JSONDecoder().decode(ActionReply.self, from: data)
+        let reply = reply(in: data)
+        return reply?.message ?? reply?.error
     }
 
     /// Dates arrive as ISO 8601, with fractional seconds from relay and without from GitHub.

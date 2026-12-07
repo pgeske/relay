@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
-import { isLocalRequest, readActionBody, runBoardAction } from "../board/serve.ts";
+import { isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
 import { createTaskFromBoard, parseNewTask, readJsonBody, runTaskAction, type NewTaskRequest } from "../board/taskServe.ts";
 import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
@@ -320,6 +320,15 @@ function sendImage(res: ServerResponse, image: { bytes: Buffer; contentType: str
   res.end(image.bytes);
 }
 
+function actionPayload(result: BoardActionResult): Record<string, unknown> {
+  if (result.status >= 300) return { error: result.message };
+  return {
+    message: result.message,
+    ...(result.silent === undefined ? {} : { silent: result.silent }),
+    ...(result.openedSession ? { openedSession: true } : {}),
+  };
+}
+
 /**
  * The Relay app's endpoints: `GET /api/board` is the board as the app shows it, and
  * `POST /api/board/actions/<action>` with `{ "pr": "owner/repo#12" }` runs one of a card's controls.
@@ -354,7 +363,7 @@ async function routeBoard(req: IncomingMessage, res: ServerResponse, url: URL, r
     throw new HttpError(400, error instanceof Error ? error.message : "bad request");
   }
   const result = await runBoardAction(rest[1], actionBody.pr, { focusTerminal: actionBody.focusTerminal });
-  sendJson(res, result.status, result.status < 300 ? { message: result.message, ...(result.openedSession ? { openedSession: true } : {}) } : { error: result.message });
+  sendJson(res, result.status, actionPayload(result));
 }
 
 async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: string[]): Promise<void> {
@@ -382,7 +391,7 @@ async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: strin
         title: typeof body.title === "string" ? body.title : undefined,
         focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
       });
-  sendJson(res, result.status, result.status < 300 ? { message: result.message, ...(result.openedSession ? { openedSession: true } : {}) } : { error: result.message });
+  sendJson(res, result.status, actionPayload(result));
 }
 
 async function route(
