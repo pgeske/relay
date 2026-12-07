@@ -27,14 +27,15 @@ async function owningApp(pid: number): Promise<string | null> {
 
 /**
  * Brings the terminal showing relay to the front, so a board button lands you in the session
- * instead of leaving you to switch apps. macOS only; does nothing when no terminal is attached.
+ * instead of leaving you to switch apps. Returns true when a terminal app was raised; macOS only.
  */
-export async function bringRelayTerminalToFront(): Promise<void> {
-  if (process.platform !== "darwin") return;
-  for (const pid of await listClientPids()) {
+export async function bringRelayTerminalToFront(sessionName?: string): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  for (const pid of await listClientPids(sessionName)) {
     const app = await owningApp(pid).catch(() => null);
     if (!app) continue;
     await run("open", ["-a", app]);
-    return;
+    return true;
   }
+  return false;
 }

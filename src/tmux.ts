@@ -348,13 +348,16 @@ export async function selectWindow(windowId: string): Promise<void> {
   await tmux(["select-window", "-t", windowId]);
 }
 
-/** Process ids of the terminals attached to relay's tmux server; empty when none are. */
-export async function listClientPids(): Promise<number[]> {
+/** Process ids of the terminals attached to relay's tmux server (or one tmux session); empty when none are. */
+export async function listClientPids(sessionName?: string): Promise<number[]> {
   try {
-    const output = await tmux(["list-clients", "-F", "#{client_pid}"]);
+    const output = await tmux(["list-clients", "-F", ["#{session_name}", "#{client_pid}"].join(FIELD_SEPARATOR)]);
     return output
       .split("\n")
-      .map((line) => Number.parseInt(line, 10))
+      .filter((line) => line.length > 0)
+      .map((line) => splitFields(line))
+      .filter(([name]) => !sessionName || name === sessionName)
+      .map(([, pid]) => Number.parseInt(pid, 10))
       .filter((pid) => pid > 0);
   } catch {
     return [];

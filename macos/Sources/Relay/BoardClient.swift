@@ -39,6 +39,8 @@ struct ActionResult: Sendable {
     var ok: Bool
     var status: Int
     var message: String
+    /// Whether the server confirmed the action's feedback is already visible (e.g. terminal raised).
+    var silent = false
 }
 
 struct BoardClient: Sendable {
@@ -158,7 +160,8 @@ struct BoardClient: Sendable {
         let (data, response) = try await send(path, method: "POST", body: body)
         let ok = (200..<300).contains(response.statusCode)
         let fallback = ok ? "Done" : "Something went wrong (HTTP \(response.statusCode))"
-        return ActionResult(ok: ok, status: response.statusCode, message: Self.message(in: data) ?? fallback)
+        let reply = Self.reply(in: data)
+        return ActionResult(ok: ok, status: response.statusCode, message: reply?.message ?? reply?.error ?? fallback, silent: reply?.silent ?? false)
     }
 
     func send(_ path: String, method: String = "GET", body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
@@ -193,10 +196,15 @@ struct BoardClient: Sendable {
         return request
     }
 
+    struct Reply: Decodable { let message: String?; let error: String?; let silent: Bool? }
+
+    static func reply(in data: Data) -> Reply? {
+        try? JSONDecoder().decode(Reply.self, from: data)
+    }
+
     /// The `message` or `error` sentence of a server reply, whatever else it carries.
     static func message(in data: Data) -> String? {
-        struct Reply: Decodable { let message: String?; let error: String? }
-        let reply = try? JSONDecoder().decode(Reply.self, from: data)
+        let reply = reply(in: data)
         return reply?.message ?? reply?.error
     }
 
