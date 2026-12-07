@@ -10,12 +10,11 @@ enum SidebarItem: Hashable {
 
 struct BoardWindow: View {
     @Environment(BoardModel.self) private var model
-    @State private var browsingSidebar = false
 
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            Sidebar(selection: $model.section, browsingSidebar: $browsingSidebar, hasModalOverlay: hasModalOverlay)
+            Sidebar(selection: $model.section)
                 .navigationSplitViewColumnWidth(min: 190 * zoom, ideal: 215 * zoom, max: 280 * zoom)
         } detail: {
             BoardContent(selection: model.section ?? .tasks)
@@ -70,23 +69,20 @@ struct BoardWindow: View {
         }
         // Keep the embedded terminal's rendering and focus aligned with the active view and modal sheets.
         .onChange(of: model.section) { _, next in
-            if next != .sessions {
-                browsingSidebar = false
-            }
-            model.terminal.setVisible(next == .sessions, focus: !hasModalOverlay && !browsingSidebar)
+            model.terminal.setVisible(next == .sessions, focus: !hasModalOverlay)
         }
         .onChange(of: hasModalOverlay) { _, presenting in
             guard model.section == .sessions else { return }
             if presenting {
                 model.terminal.resignFocusIfNeeded()
-            } else if !browsingSidebar {
+            } else {
                 model.terminal.focus()
             }
         }
         // Tasks says what moved since you last looked away.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.startedLooking()
-            if model.section == .sessions && !hasModalOverlay && !browsingSidebar {
+            if model.section == .sessions && !hasModalOverlay {
                 model.terminal.focus()
             }
         }
@@ -127,12 +123,7 @@ struct BoardWindow: View {
 
 private struct Sidebar: View {
     @Binding var selection: SidebarItem?
-    @Binding var browsingSidebar: Bool
-    let hasModalOverlay: Bool
     @Environment(BoardModel.self) private var model
-    @FocusState private var sidebarFocused: Bool
-    @State private var typeQuery = ""
-    @State private var lastTypeAt: Date = .distantPast
 
     private var openPRCount: Int {
         model.lanes.filter { $0.id != "merged" }.reduce(0) { $0 + $1.cards.count }
@@ -140,13 +131,37 @@ private struct Sidebar: View {
 
     var body: some View {
         let theme = ThemeStore.shared.current
-        Group {
-            if theme.isCustom {
-                themedList(theme: theme)
-            } else {
-                systemList
+        List(selection: $selection) {
+            Section {
+                sidebarLabel("Tasks", systemImage: "checklist", item: .tasks, theme: theme)
+                    .badge(model.tasksWaitingOnYou)
+                    .tag(SidebarItem.tasks)
+                    .listRowBackground(selectionPill(for: .tasks, theme: theme))
+                sidebarLabel("Sessions", systemImage: "terminal", item: .sessions, theme: theme)
+                    .tag(SidebarItem.sessions)
+                    .listRowBackground(selectionPill(for: .sessions, theme: theme))
+            }
+            Section("Pull Requests") {
+                sidebarLabel("All Lanes", systemImage: "rectangle.grid.1x2", item: .all, theme: theme)
+                    .badge(openPRCount)
+                    .tag(SidebarItem.all)
+                    .listRowBackground(selectionPill(for: .all, theme: theme))
+                ForEach(model.lanes) { lane in
+                    let item = SidebarItem.lane(lane.id)
+                    Label {
+                        Text(lane.title)
+                    } icon: {
+                        Image(systemName: lane.symbol).foregroundStyle(lane.tint)
+                    }
+                    .badge(lane.cards.count)
+                    .tag(item)
+                    .listRowBackground(selectionPill(for: item, theme: theme))
+                }
             }
         }
+        .scrollContentBackground(theme.isCustom ? .hidden : .automatic)
+        .background(SidebarSelectionStyleBridge(suppressSystemHighlight: theme.isCustom))
+        .background(theme.isCustom ? theme.sidebarBackground : .clear, ignoresSafeAreaEdges: .all)
         .safeAreaInset(edge: .bottom) {
             if model.tasksWaitingOnYou > 0 || model.prsWaitingOnYou > 0 {
                 VStack(alignment: .leading, spacing: 6) {
@@ -158,248 +173,158 @@ private struct Sidebar: View {
                     }
                 }
                 .font(.zoomed(.callout).weight(.medium))
-                .foregroundStyle(theme.sidebarSecondaryText)
+                .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
                 .padding(.bottom, 14)
             }
         }
-        .background(theme.isCustom ? theme.sidebarBackground : .clear, ignoresSafeAreaEdges: .all)
     }
 
-    private var systemList: some View {
-        List(selection: $selection) {
-            Section {
-                Label("Tasks", systemImage: "checklist")
-                    .badge(model.tasksWaitingOnYou)
-                    .tag(SidebarItem.tasks)
-                Label("Sessions", systemImage: "terminal")
-                    .tag(SidebarItem.sessions)
+    @ViewBuilder
+    private func sidebarLabel(_ title: String, systemImage: String, item: SidebarItem, theme: AppTheme) -> some View {
+        if theme.isCustom && (selection ?? .tasks) == item {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage).foregroundStyle(theme.accent)
             }
-            Section("Pull Requests") {
-                Label("All Lanes", systemImage: "rectangle.grid.1x2")
-                    .badge(openPRCount)
-                    .tag(SidebarItem.all)
-                ForEach(model.lanes) { lane in
-                    Label {
-                        Text(lane.title)
-                    } icon: {
-                        Image(systemName: lane.symbol).foregroundStyle(lane.tint)
-                    }
-                    .badge(lane.cards.count)
-                    .tag(SidebarItem.lane(lane.id))
-                }
-            }
+        } else {
+            Label(title, systemImage: systemImage)
         }
     }
 
-    /// Custom-themed sidebar using palette-matched selection pills instead of AppKit's
-    /// unemphasized gray list selection (which loses focus whenever the terminal is active).
-    private func themedList(theme: AppTheme) -> some View {
-        let active = selection ?? .tasks
-        let spacing = Zoom.shared.spacingScale
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2 * spacing) {
-                    SidebarRow(
-                        title: "Tasks",
-                        symbol: "checklist",
-                        badge: model.tasksWaitingOnYou,
-                        isSelected: active == .tasks,
-                        isFocused: sidebarFocused
-                    ) { select(.tasks) }
-                    .id(SidebarItem.tasks)
-
-                    SidebarRow(
-                        title: "Sessions",
-                        symbol: "terminal",
-                        isSelected: active == .sessions,
-                        isFocused: sidebarFocused
-                    ) {
-                        browsingSidebar = false
-                        model.showSessions()
-                    }
-                    .id(SidebarItem.sessions)
-
-                    Text("Pull Requests")
-                        .font(.zoomed(.subheadline).weight(.semibold))
-                        .foregroundStyle(theme.sidebarSecondaryText)
-                        .padding(.horizontal, 10 * spacing)
-                        .padding(.top, 14 * spacing)
-                        .padding(.bottom, 4 * spacing)
-
-                    SidebarRow(
-                        title: "All Lanes",
-                        symbol: "rectangle.grid.1x2",
-                        badge: openPRCount,
-                        isSelected: active == .all,
-                        isFocused: sidebarFocused
-                    ) { select(.all) }
-                    .id(SidebarItem.all)
-
-                    ForEach(model.lanes) { lane in
-                        let item = SidebarItem.lane(lane.id)
-                        SidebarRow(
-                            title: lane.title,
-                            symbol: lane.symbol,
-                            iconTint: lane.tint,
-                            badge: lane.cards.count,
-                            isSelected: active == item,
-                            isFocused: sidebarFocused
-                        ) { select(item) }
-                        .id(item)
-                    }
-                }
-                .padding(.horizontal, 10 * spacing)
-                .padding(.vertical, 6 * spacing)
-            }
-            .focusable()
-            .focusEffectDisabled()
-            .focused($sidebarFocused)
-            .onChange(of: sidebarFocused) { _, focused in
-                if focused {
-                    if (selection ?? .tasks) == .sessions {
-                        browsingSidebar = true
-                    }
-                } else if !hasModalOverlay && NSApp.isActive {
-                    // Only clear sidebar-browsing when focus moves elsewhere inside the active window
-                    // (e.g. clicking the terminal), not when switching apps or opening a modal sheet.
-                    browsingSidebar = false
-                }
-            }
-            .onChange(of: hasModalOverlay) { _, presenting in
-                if !presenting && browsingSidebar {
-                    sidebarFocused = true
-                }
-            }
-            .onMoveCommand { moveSelection($0) }
-            .onKeyPress(.return) {
-                guard (selection ?? .tasks) == .sessions else { return .ignored }
-                browsingSidebar = false
-                model.showSessions()
-                return .handled
-            }
-            .onKeyPress(phases: .down) { handleTypeSelect($0) }
-            .onAppear {
-                if let current = selection {
-                    proxy.scrollTo(current)
-                }
-            }
-            .onChange(of: selection) { _, next in
-                guard let next else { return }
-                withAnimation(.easeOut(duration: 0.12)) {
-                    proxy.scrollTo(next)
-                }
-            }
-        }
-    }
-
-    private var orderedRows: [(item: SidebarItem, title: String)] {
-        [(.tasks, "Tasks"), (.sessions, "Sessions"), (.all, "All Lanes")]
-            + model.lanes.map { (.lane($0.id), $0.title) }
-    }
-
-    private func select(_ item: SidebarItem) {
-        browsingSidebar = false
-        selection = item
-        sidebarFocused = true
-    }
-
-    private func moveSelection(_ direction: MoveCommandDirection) {
-        let items = orderedRows.map(\.item)
-        guard !items.isEmpty else { return }
-        let current = selection ?? .tasks
-        guard let index = items.firstIndex(of: current) else {
-            browsingSidebar = true
-            selection = items.first
-            return
-        }
-        switch direction {
-        case .up where index > 0:
-            browsingSidebar = true
-            selection = items[index - 1]
-        case .down where index + 1 < items.count:
-            browsingSidebar = true
-            selection = items[index + 1]
-        default:
-            break
-        }
-    }
-
-    private func handleTypeSelect(_ press: KeyPress) -> KeyPress.Result {
-        let now = Date()
-        let currentPrefix = now.timeIntervalSince(lastTypeAt) <= 0.8 ? typeQuery : ""
-        guard press.modifiers.subtracting([.shift, .capsLock]).isEmpty,
-              let ch = press.characters.first,
-              ch.isLetter || ch.isNumber || (ch == " " && !currentPrefix.isEmpty)
-        else { return .ignored }
-        lastTypeAt = now
-        typeQuery = currentPrefix + String(ch)
-        let query = typeQuery.lowercased()
-        if let match = orderedRows.first(where: { $0.title.lowercased().hasPrefix(query) }) {
-            browsingSidebar = true
-            selection = match.item
-        }
-        return .handled
+    private func selectionPill(for item: SidebarItem, theme: AppTheme) -> SidebarSelectionPill? {
+        guard theme.isCustom && (selection ?? .tasks) == item else { return nil }
+        return SidebarSelectionPill(fill: theme.sidebarSelection)
     }
 }
 
-private struct SidebarRow: View {
-    let title: String
-    let symbol: String
-    var iconTint: Color? = nil
-    var badge: Int = 0
-    let isSelected: Bool
-    let isFocused: Bool
-    let action: () -> Void
-
-    @State private var hovering = false
+private struct SidebarSelectionPill: View {
+    let fill: Color
 
     var body: some View {
-        let theme = ThemeStore.shared.current
-        let zoom = Zoom.shared.scale
-        let spacing = Zoom.shared.spacingScale
-        let iconColor = iconTint ?? (isSelected ? theme.accent : theme.primaryText)
-        let cornerRadius = min(10, 8 * spacing)
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(fill)
+            .padding(.horizontal, 10)
+    }
+}
 
-        Button(action: action) {
-            HStack(spacing: 8 * spacing) {
-                Image(systemName: symbol)
-                    .foregroundStyle(iconColor)
-                    .frame(width: 20 * zoom, alignment: .center)
+/// Suppresses AppKit's system NSTableView selection highlight on custom themes so our
+/// palette-matched `.listRowBackground` pill draws cleanly without the gray unfocused
+/// highlight showing through when focus moves to the embedded terminal.
+private struct SidebarSelectionStyleBridge: NSViewRepresentable {
+    let suppressSystemHighlight: Bool
 
-                Text(title)
-                    .font(.zoomed(.body).weight(isSelected ? .medium : .regular))
-                    .foregroundStyle(theme.primaryText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+    final class AnchorView: NSView {
+        var onWindowAttach: ((NSView) -> Void)?
 
-                Spacer(minLength: 4)
-
-                if badge > 0 {
-                    Text("\(badge)")
-                        .font(.zoomed(.callout).monospacedDigit())
-                        .foregroundStyle(isSelected ? theme.primaryText : theme.sidebarSecondaryText)
-                }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                onWindowAttach?(self)
             }
-            .padding(.horizontal, 10 * spacing)
-            .padding(.vertical, 6 * spacing)
-            .background(
-                isSelected ? theme.sidebarSelection : (hovering ? theme.hoverFill : .clear),
-                in: .rect(cornerRadius: cornerRadius, style: .continuous)
-            )
-            .overlay {
-                if isSelected && isFocused {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(theme.accent.opacity(0.85), lineWidth: 1.5)
-                }
-            }
-            .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @MainActor
+    final class Coordinator {
+        var suppress = false
+        private weak var observedTableView: NSTableView?
+        private var originalStyle: NSTableView.SelectionHighlightStyle?
+        private var observation: NSKeyValueObservation?
+
+        func scheduleSync(from anchor: NSView, suppress: Bool? = nil) {
+            if let suppress {
+                self.suppress = suppress
+            }
+            DispatchQueue.main.async { [weak self, weak anchor] in
+                guard let self, let anchor else { return }
+                self.sync(from: anchor)
+            }
+        }
+
+        func invalidate() {
+            observation?.invalidate()
+            observation = nil
+            if let tv = observedTableView, let originalStyle {
+                tv.selectionHighlightStyle = originalStyle
+                tv.enumerateAvailableRowViews { rowView, _ in
+                    rowView.selectionHighlightStyle = originalStyle
+                }
+            }
+            observedTableView = nil
+        }
+
+        private func sync(from anchor: NSView) {
+            guard let tv = findSidebarTableView(from: anchor) else { return }
+            if observedTableView !== tv {
+                observation?.invalidate()
+                observedTableView = tv
+                if tv.selectionHighlightStyle != .none {
+                    originalStyle = tv.selectionHighlightStyle
+                }
+                observation = tv.observe(\.selectionHighlightStyle, options: [.new]) { [weak self] tableView, _ in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        self.apply(to: tableView)
+                    }
+                }
+            }
+            apply(to: tv)
+        }
+
+        private func apply(to tv: NSTableView) {
+            let target: NSTableView.SelectionHighlightStyle = suppress ? .none : (originalStyle ?? .regular)
+            if tv.selectionHighlightStyle != target {
+                tv.selectionHighlightStyle = target
+            }
+            tv.enumerateAvailableRowViews { rowView, _ in
+                if rowView.selectionHighlightStyle != target {
+                    rowView.selectionHighlightStyle = target
+                    rowView.needsDisplay = true
+                }
+            }
+        }
+
+        private func findSidebarTableView(from anchor: NSView) -> NSTableView? {
+            // Stay within the sidebar split-view column so we never touch tables in the detail pane.
+            var root: NSView = anchor
+            while let parent = root.superview, !(parent is NSSplitView) {
+                root = parent
+            }
+            return findTableView(in: root)
+        }
+
+        private func findTableView(in view: NSView) -> NSTableView? {
+            if let tv = view as? NSTableView { return tv }
+            for sub in view.subviews {
+                if let found = findTableView(in: sub) { return found }
+            }
+            return nil
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.isHidden = true
+        let coordinator = context.coordinator
+        coordinator.suppress = suppressSystemHighlight
+        view.onWindowAttach = { [weak coordinator] anchor in
+            coordinator?.scheduleSync(from: anchor)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorView, context: Context) {
+        context.coordinator.scheduleSync(from: nsView, suppress: suppressSystemHighlight)
+    }
+
+    static func dismantleNSView(_ nsView: AnchorView, coordinator: Coordinator) {
+        nsView.onWindowAttach = nil
+        coordinator.invalidate()
     }
 }
 
