@@ -15,7 +15,7 @@ struct BoardWindow: View {
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            Sidebar(selection: $model.section, browsingSidebar: $browsingSidebar)
+            Sidebar(selection: $model.section, browsingSidebar: $browsingSidebar, hasModalOverlay: hasModalOverlay)
                 .navigationSplitViewColumnWidth(min: 190 * zoom, ideal: 215 * zoom, max: 280 * zoom)
         } detail: {
             BoardContent(selection: model.section ?? .tasks)
@@ -70,22 +70,23 @@ struct BoardWindow: View {
         }
         // Keep the embedded terminal's rendering and focus aligned with the active view and modal sheets.
         .onChange(of: model.section) { _, next in
-            let shouldFocus = !hasModalOverlay && !browsingSidebar
-            browsingSidebar = false
-            model.terminal.setVisible(next == .sessions, focus: shouldFocus)
+            if next != .sessions {
+                browsingSidebar = false
+            }
+            model.terminal.setVisible(next == .sessions, focus: !hasModalOverlay && !browsingSidebar)
         }
         .onChange(of: hasModalOverlay) { _, presenting in
             guard model.section == .sessions else { return }
             if presenting {
                 model.terminal.resignFocusIfNeeded()
-            } else {
+            } else if !browsingSidebar {
                 model.terminal.focus()
             }
         }
         // Tasks says what moved since you last looked away.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.startedLooking()
-            if model.section == .sessions && !hasModalOverlay {
+            if model.section == .sessions && !hasModalOverlay && !browsingSidebar {
                 model.terminal.focus()
             }
         }
@@ -127,6 +128,7 @@ struct BoardWindow: View {
 private struct Sidebar: View {
     @Binding var selection: SidebarItem?
     @Binding var browsingSidebar: Bool
+    let hasModalOverlay: Bool
     @Environment(BoardModel.self) private var model
     @FocusState private var sidebarFocused: Bool
 
@@ -252,12 +254,29 @@ private struct Sidebar: View {
             .focusable()
             .focusEffectDisabled()
             .focused($sidebarFocused)
+            .onChange(of: sidebarFocused) { _, focused in
+                // Only clear sidebar-browsing when focus moves elsewhere inside the active window
+                // (e.g. clicking the terminal), not when switching apps or opening a modal sheet.
+                if !focused && !hasModalOverlay && NSApp.isActive {
+                    browsingSidebar = false
+                }
+            }
+            .onChange(of: hasModalOverlay) { _, presenting in
+                if !presenting && browsingSidebar {
+                    sidebarFocused = true
+                }
+            }
             .onMoveCommand { moveSelection($0) }
             .onKeyPress(.return) {
                 guard (selection ?? .tasks) == .sessions else { return .ignored }
                 browsingSidebar = false
                 model.showSessions()
                 return .handled
+            }
+            .onAppear {
+                if let current = selection {
+                    proxy.scrollTo(current)
+                }
             }
             .onChange(of: selection) { _, next in
                 guard let next else { return }
@@ -353,6 +372,7 @@ private struct SidebarRow: View {
             .contentShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
