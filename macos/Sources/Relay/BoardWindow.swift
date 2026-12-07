@@ -327,16 +327,14 @@ private struct Sidebar: View {
     }
 
     private func handleTypeSelect(_ press: KeyPress) -> KeyPress.Result {
-        guard press.modifiers.subtracting(.shift).isEmpty,
-              let ch = press.characters.first,
-              ch.isLetter || ch.isNumber || (ch == " " && !typeQuery.isEmpty)
-        else { return .ignored }
         let now = Date()
-        if now.timeIntervalSince(lastTypeAt) > 0.8 {
-            typeQuery = ""
-        }
+        let currentPrefix = now.timeIntervalSince(lastTypeAt) <= 0.8 ? typeQuery : ""
+        guard press.modifiers.subtracting([.shift, .capsLock]).isEmpty,
+              let ch = press.characters.first,
+              ch.isLetter || ch.isNumber || (ch == " " && !currentPrefix.isEmpty)
+        else { return .ignored }
         lastTypeAt = now
-        typeQuery.append(ch)
+        typeQuery = currentPrefix + String(ch)
         let query = typeQuery.lowercased()
         if let match = orderedRows.first(where: { $0.title.lowercased().hasPrefix(query) }) {
             browsingSidebar = true
