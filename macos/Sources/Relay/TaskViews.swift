@@ -593,13 +593,13 @@ struct DoneRow: View {
                     .help("Shipped \(ago)")
             }
             CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
-                .padding(.trailing, 4 * zoom)
+                .padding(.trailing, 6 * zoom)
                 .opacity(hovering || showingDetails ? 1 : 0)
                 .animation(.easeOut(duration: 0.12), value: hovering || showingDetails)
         }
         .lineLimit(1)
         .padding(.horizontal, 8 * space)
-        .padding(.vertical, 7 * space)
+        .padding(.vertical, 5 * space)
         .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
         .padding(.horizontal, -8 * space)
         .contentShape(.rect)
