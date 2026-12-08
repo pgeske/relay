@@ -35,7 +35,7 @@ struct OverviewView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !model.untrackedSessions.isEmpty {
                         UntrackedStrip(sessions: model.untrackedSessions)
-                            .padding(.bottom, 16 * space)
+                            .padding(.bottom, 10 * space)
                     }
 
                     if needsYouCards.count > 0 || toBumpCards.count > 0 {
@@ -48,16 +48,16 @@ struct OverviewView: View {
                             needsYouCount: needsYouCards.count,
                             toBumpCount: toBumpCards.count
                         )
-                        .padding(.bottom, 18 * space)
+                        .padding(.bottom, 12 * space)
                     }
 
                     switch activeFilter {
                     case .all:
                         if openCount == 0 {
                             AllCaughtUpRow()
-                                .padding(.bottom, 12 * space)
+                                .padding(.bottom, 8 * space)
                         } else {
-                            VStack(alignment: .leading, spacing: 24 * space) {
+                            VStack(alignment: .leading, spacing: 15 * space) {
                                 ForEach(overview.workstreams) { workstream in
                                     WorkstreamBlock(workstream: workstream, cards: cards)
                                 }
@@ -79,17 +79,17 @@ struct OverviewView: View {
 
                     if activeFilter == .all {
                         NewTaskRow { model.composing = true }
-                            .padding(.top, 14 * space)
+                            .padding(.top, 8 * space)
                     }
 
                     if !shipped.isEmpty {
                         ShippedSection(cards: shipped)
-                            .padding(.top, 20 * space)
+                            .padding(.top, 14 * space)
                     }
                 }
-                .padding(.horizontal, 28 * space)
-                .padding(.vertical, 22 * space)
-                .frame(maxWidth: 800 * zoom, alignment: .leading)
+                .padding(.horizontal, 24 * space)
+                .padding(.vertical, 14 * space)
+                .frame(maxWidth: 740 * zoom, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: activeFilter) { _, next in
@@ -278,7 +278,7 @@ private struct NewTaskRow: View {
             }
             .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
             .padding(.horizontal, 8 * space)
-            .padding(.vertical, 6 * space)
+            .padding(.vertical, 5 * space)
             .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
             .padding(.horizontal, -8 * space)
             .contentShape(.rect)
@@ -319,7 +319,7 @@ private struct WorkstreamBlock: View {
         let toBump = allCards.count { $0.turn.needsBump }
 
         if totalCount > 0 {
-            VStack(alignment: .leading, spacing: 4 * space) {
+            VStack(alignment: .leading, spacing: 3 * space) {
                 Button {
                     withAnimation(.snappy(duration: 0.22)) { folded.toggle() }
                 } label: {
@@ -330,7 +330,7 @@ private struct WorkstreamBlock: View {
                             .rotationEffect(.degrees(folded ? 0 : 90))
                             .frame(width: 14 * zoom, alignment: .center)
                         Text(workstream.name)
-                            .font(.zoomed(.title3).weight(.semibold))
+                            .font(.zoomed(size: 14, weight: .semibold))
                         if folded {
                             Text("\(totalCount)")
                                 .font(.zoomed(.caption).weight(.medium))
@@ -359,7 +359,7 @@ private struct WorkstreamBlock: View {
                         .opacity(0.55)
                         .padding(.leading, contentIndent)
 
-                    VStack(alignment: .leading, spacing: 10 * space) {
+                    VStack(alignment: .leading, spacing: 6 * space) {
                         if !own.isEmpty {
                             TaskRowList {
                                 ForEach(own) { OverviewRow(card: $0) }
@@ -370,7 +370,6 @@ private struct WorkstreamBlock: View {
                         }
                     }
                     .padding(.leading, contentIndent)
-                    .padding(.top, 2 * space)
                 }
             }
         }
@@ -385,11 +384,11 @@ private struct WorkstreamPartBlock: View {
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        VStack(alignment: .leading, spacing: 4 * space) {
+        VStack(alignment: .leading, spacing: 2 * space) {
             Text(part.name)
                 .font(.zoomed(.subheadline).weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.top, 4 * space)
+                .padding(.top, 2 * space)
             TaskRowList {
                 ForEach(cards) { OverviewRow(card: $0) }
             }
@@ -443,7 +442,7 @@ private struct OverviewRow: View {
         let openingSession = card.session.map { model.isSending($0.open, on: .task(card.id)) } ?? false
         let showSecondaryControls = hovering || showingDetails
 
-        HStack(alignment: .top, spacing: 10 * space) {
+        HStack(alignment: .center, spacing: 10 * space) {
             Image(systemName: card.turn.symbol)
                 .font(.zoomed(.callout))
                 .foregroundStyle(card.turn.tint)
@@ -452,10 +451,9 @@ private struct OverviewRow: View {
                     if openingSession { ProgressView().controlSize(.mini) }
                 }
                 .frame(width: 18 * zoom, alignment: .center)
-                .padding(.top, 2 * zoom)
                 .help(card.turn.hint)
 
-            VStack(alignment: .leading, spacing: 2 * space) {
+            VStack(alignment: .leading, spacing: 1 * space) {
                 Text(card.title)
                     .font(.zoomed(.body).weight(.medium))
                     .lineLimit(1)
@@ -479,20 +477,20 @@ private struct OverviewRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(alignment: .center, spacing: 6 * space) {
-                actionSlot
+            HStack(alignment: .center, spacing: 8 * space) {
                 HStack(spacing: 2) {
                     DetailsButton(card: card, rowHovering: hovering, showingDetails: $showingDetails)
                     CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
                 }
-                .padding(.trailing, 4 * zoom)
+                .padding(.trailing, 6 * zoom)
                 .opacity(showSecondaryControls ? 1 : 0)
+                .allowsHitTesting(showSecondaryControls)
                 .animation(.easeOut(duration: 0.12), value: showSecondaryControls)
+                actionSlot
             }
-            .padding(.top, 1 * zoom)
         }
         .padding(.horizontal, 8 * space)
-        .padding(.vertical, 8 * space)
+        .padding(.vertical, 5 * space)
         .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
         .padding(.horizontal, -8 * space)
         .contentShape(.rect)
@@ -517,23 +515,29 @@ private struct OverviewRow: View {
         } else if let step = card.steps.first {
             let sending = model.isSending(step, on: .task(card.id))
             if step.action == "approve-plan", let plan = card.plan {
-                Button { showingPlan = true } label: {
-                    if sending { ProgressView().controlSize(.mini) } else { Text("Review Plan") }
+                RowActionButton(
+                    title: "Review Plan",
+                    symbol: "list.number",
+                    tint: step.tint,
+                    sending: sending,
+                    help: "Read the plan before approving it"
+                ) {
+                    showingPlan = true
                 }
-                .controlSize(.small)
-                .disabled(sending)
-                .help("Read the plan before approving it")
-                .popover(isPresented: $showingPlan, arrowEdge: .trailing) {
+                .popover(isPresented: $showingPlan, arrowEdge: .bottom) {
                     NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showingPlan)
                 }
             } else if step.action == "ship", let finish = card.finish, finish.awaiting {
-                Button { showingDelivery = true } label: {
-                    if sending { ProgressView().controlSize(.mini) } else { Text("Review") }
+                RowActionButton(
+                    title: "Review",
+                    symbol: "gift",
+                    tint: step.tint,
+                    sending: sending,
+                    help: "Read what the agent delivered before shipping"
+                ) {
+                    showingDelivery = true
                 }
-                .controlSize(.small)
-                .disabled(sending)
-                .help("Read what the agent delivered before shipping")
-                .popover(isPresented: $showingDelivery, arrowEdge: .trailing) {
+                .popover(isPresented: $showingDelivery, arrowEdge: .bottom) {
                     NotePopover(
                         note: Note(
                             symbol: "gift",
@@ -547,12 +551,15 @@ private struct OverviewRow: View {
                     )
                 }
             } else {
-                Button { model.request(step, on: .task(card.id)) } label: {
-                    if sending { ProgressView().controlSize(.mini) } else { Text(step.label) }
+                RowActionButton(
+                    title: step.label,
+                    symbol: step.symbol,
+                    tint: step.tint,
+                    sending: sending,
+                    help: step.hint
+                ) {
+                    model.request(step, on: .task(card.id))
                 }
-                .controlSize(.small)
-                .disabled(sending)
-                .help(step.hint)
             }
         }
     }
@@ -585,6 +592,59 @@ private struct OverviewRow: View {
     private var waitAge: String? {
         guard card.turn.isWaiting, let since = card.turn.since, since != "just now" else { return nil }
         return since
+    }
+}
+
+/// Generous, vertically-centered pill button for a task row's primary next step so it's easy to
+/// click without accidentally clicking the surrounding row.
+private struct RowActionButton: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let sending: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        let activeHover = hovering && !sending
+        Button {
+            guard !sending else { return }
+            action()
+        } label: {
+            HStack(spacing: 5 * space) {
+                Group {
+                    if sending {
+                        Spinner()
+                    } else {
+                        Image(systemName: symbol)
+                    }
+                }
+                .font(.zoomed(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.zoomed(.subheadline).weight(.semibold))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 11 * space)
+            .padding(.vertical, 5 * space)
+            .frame(minHeight: 26 * zoom)
+            .background(tint.opacity(activeHover ? 0.22 : 0.13), in: .capsule)
+            .overlay {
+                Capsule()
+                    .strokeBorder(tint.opacity(activeHover ? 0.45 : 0.25), lineWidth: 1)
+            }
+            .opacity(sending ? 0.65 : 1)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .pointerStyle(sending ? nil : .link)
+        .animation(.easeOut(duration: 0.12), value: activeHover)
+        .help(help)
     }
 }
 
