@@ -53,7 +53,7 @@ struct OverviewView: View {
 
                     switch activeFilter {
                     case .all:
-                        if overview.workstreams.isEmpty {
+                        if openCount == 0 {
                             AllCaughtUpRow()
                                 .padding(.bottom, 12 * space)
                         } else {
@@ -91,6 +91,9 @@ struct OverviewView: View {
                 .padding(.vertical, 22 * space)
                 .frame(maxWidth: 800 * zoom, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: activeFilter) { _, next in
+                if filter != next { filter = next }
             }
         }
     }
@@ -458,11 +461,13 @@ private struct OverviewRow: View {
                     .truncationMode(.tail)
                 if hasSubtitle {
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        subtitleText
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        if hasSubtitleLead {
+                            subtitleText
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                         if let waitAge {
-                            Text(" · \(waitAge)")
+                            Text(hasSubtitleLead ? " · \(waitAge)" : waitAge)
                                 .monospacedDigit()
                                 .fixedSize()
                                 .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.tertiary))
@@ -555,8 +560,12 @@ private struct OverviewRow: View {
         (card.brief ?? card.turn.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var hasSubtitleLead: Bool {
+        !(context?.isEmpty ?? true) || !primaryStatus.isEmpty
+    }
+
     private var hasSubtitle: Bool {
-        !(context?.isEmpty ?? true) || !primaryStatus.isEmpty || waitAge != nil
+        hasSubtitleLead || waitAge != nil
     }
 
     private var subtitleText: Text {
