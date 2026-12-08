@@ -98,6 +98,45 @@ test("an agent that says it's done without handing it over goes to Ready to ship
   });
 });
 
+test("open PRs prevent auto-finish and keep a doing task from regressing to research on a tangent", () => {
+  const db = openBoardStore(":memory:");
+  const { id } = createTask(db, base);
+  const seen = reportTask(db, id, { blocked: { on: "me", reason: "Old question" }, at: "2026-11-04T10:05:00Z" });
+  const change = applyStatusDecision(
+    db,
+    seen,
+    { accurate: false, stage: "research", status: "Tweaked local tool config", waitingOn: "finished", reason: null },
+    "Done tweaking local tool config.",
+    "2026-11-04T11:00:00Z",
+    { openPrs: ["acme/api#42"] },
+  );
+  expect(change).toBe("doing: Tweaked local tool config");
+  expect(getTask(db, id)).toMatchObject({
+    stage: "doing",
+    status: "Tweaked local tool config",
+    finishedAt: null,
+    finishNote: null,
+    blockedOn: null,
+    blockedReason: null,
+  });
+
+  // External waits (others/hold) are preserved when open PRs suppress auto-finish.
+  const waiting = reportTask(db, id, { blocked: { on: "others", reason: "Waiting on reviewers" }, at: "2026-11-04T11:05:00Z" });
+  applyStatusDecision(
+    db,
+    waiting,
+    { accurate: false, stage: "doing", status: "Finished side tangent; PR still in review", waitingOn: "finished", reason: null },
+    "Done with side tangent.",
+    "2026-11-04T11:10:00Z",
+    { openPrs: ["acme/api#42"] },
+  );
+  expect(getTask(db, id)).toMatchObject({
+    finishedAt: null,
+    blockedOn: "others",
+    blockedReason: "Waiting on reviewers",
+  });
+});
+
 test("only a last step that told the board what this task waits on, and went through, makes the watcher leave a stop alone", () => {
   const blocked = bash('relay task update --blocked-on others --reason "CI"');
   expect(agentSaidWhatItWaitsOn([said("user", "go"), blocked, said("assistant", "Waiting on CI.")], 1)).toBe(true);
@@ -142,10 +181,18 @@ test("a PR step's outcome needs the shape its step records", () => {
   expect(parseStepOutcome('{"done": false}', "fix-ci")).toEqual({ done: false });
 });
 
-test("statusPrompt asks for an active imperative when waiting on the user", () => {
+test("statusPrompt asks for an active imperative when waiting on the user and includes PRs, plan, and anti-tangent guidance", () => {
   const db = openBoardStore(":memory:");
-  const t = createTask(db, base);
-  const prompt = statusPrompt(t, "stopped", "assistant: Drafts are ready for review.", new Date("2026-11-04T10:30:00Z"));
+  const t = { ...createTask(db, base), plan: "1. Roll out to staging\n2. Verify latency" };
+  const prompt = statusPrompt(t, "stopped", "assistant: Drafts are ready for review.", new Date("2026-11-04T10:30:00Z"), [
+    { ref: "acme/api#42", state: "open", title: "Roll out cache" },
+    { ref: "acme/web#7", state: "merged", title: "Wire cache flag" },
+  ]);
   expect(prompt).toContain("active imperative");
   expect(prompt).toContain("Avoid passive phrasing");
+  expect(prompt).toContain("Linked PRs on this task:");
+  expect(prompt).toContain("acme/api#42 (open): Roll out cache");
+  expect(prompt).toContain("acme/web#7 (merged): Wire cache flag");
+  expect(prompt).toContain("1. Roll out to staging");
+  expect(prompt).toContain("side tangent");
 });

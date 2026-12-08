@@ -33,6 +33,16 @@ export type StatusDecision =
       waitingOn: WaitingOn | null;
       reason: string | null;
     };
+export interface TaskPrContext {
+  ref: string;
+  state?: "open" | "draft" | "merged" | "closed" | "unknown";
+  title?: string;
+}
+
+export interface StatusApplyOptions {
+  /** Linked PRs on this task that are still open (or whose state couldn't be confirmed merged/closed). */
+  openPrs?: string[];
+}
 
 /** Each message's text is cut to this, so one long paste can't crowd out the rest. */
 const MESSAGE_CHARS = 1200;
@@ -124,8 +134,13 @@ function boardSays(task: Task, now: Date): string {
 }
 
 /** What the watcher asks the model about a task, given the end of its session. */
-export function statusPrompt(task: Task, moment: Moment, transcript: string, now: Date): string {
+export function statusPrompt(task: Task, moment: Moment, transcript: string, now: Date, prs: TaskPrContext[] = []): string {
   const asked = task.details ? `\nWhat the user asked for:\n${clip(task.details, 1500)}\n` : "";
+  const plan = task.plan ? `\nPlan:\n${clip(task.plan, 1200)}\n` : "";
+  const prLines =
+    prs.length > 0
+      ? `\nLinked PRs on this task:\n${prs.map((pr) => `- ${pr.ref}${pr.state ? ` (${pr.state})` : ""}${pr.title ? `: ${oneLine(pr.title, 80)}` : ""}`).join("\n")}\n`
+      : "";
   const fields =
     moment === "stopped"
       ? `{"accurate": false, "stage": "...", "status": "...", "waiting_on": "me" | "others" | "hold" | "finished", "reason": "..."}`
@@ -134,10 +149,14 @@ export function statusPrompt(task: Task, moment: Moment, transcript: string, now
     moment === "stopped"
       ? `
 - waiting_on: what has to happen before the task moves again:
-  - "finished": the agent says the whole task is done and checked.
+  - "finished": ONLY when the agent says the ENTIRE task above (the full goal in the title, "What the user asked for", and any plan) is complete and verified — with no open PRs waiting to merge, no remaining phases, and no follow-up question or next step offered to the user.
+    - NEVER pick "finished" when the agent only completed a sub-step or a side tangent/rabbit hole (like tweaking tooling/config, fixing an unrelated bug, or answering a side question) while the main task is still unfinished.
+    - NEVER pick "finished" when the task still has open or draft PRs.
+    - NEVER pick "finished" when the agent's last message ends by asking the user a question or offering a next step (that is "me").
+    - When in doubt between "finished" and anything else, do NOT pick "finished".
   - "others": stopped waiting on people who could be bumped if they don't respond: a reviewer's approval, another team's answer or change, an access grant, someone's sign-off. If it waits on both people (like PR reviews) and an unmovable event (like a freeze), pick "others" when getting the people's input now still helps.
   - "hold": stopped waiting on something you can't bump: a code freeze, a scheduled date or rollout window, other tasks or sub-streams finishing first, CI running, a deploy/rollout baking, a background pipeline, or a broken system nobody here can unblock.
-  - "me": stopped until the user acts, and they can: answer a question, make a decision, approve, send a message the agent drafted, log in, look at something before the agent goes on. Only when the agent truly can't go on without the user.
+  - "me": stopped until the user acts, and they can: answer a question, make a decision, approve, send a message the agent drafted, log in, look at something before the agent goes on, or steer back to the main task after a side tangent. Only when the agent truly can't go on without the user.
 - reason: what exactly, in one short line. Leave it empty for "finished".
   - For "me": tell the user what to do next as a direct, active imperative starting with a verb ("Review the design doc", "Send the Slack draft", "Pick a rollout order") or a direct question ("Which datacenter goes first?"). Avoid passive phrasing like "Design doc awaiting your review" or "PR has feedback to address".
   - For "others": say who it waits on ("Waiting on storage team's approval").
@@ -146,21 +165,21 @@ export function statusPrompt(task: Task, moment: Moment, transcript: string, now
   return `An AI agent works on a task for the user in a terminal session. It is supposed to keep the user's task board current, but it often forgets or reports late. Read the end of its session and say what the board should show now.
 
 Task ${taskRef(task.id)}: ${task.title}
-${asked}
+${asked}${plan}${prLines}
 The board shows:
 ${boardSays(task, now)}
 
 ${moment === "stopped" ? "The agent just stopped and is waiting for input." : "The agent is working right now, so the status says what it's doing, not what it waits on."}
 
-The session, oldest first, up to now (go by its end: the start can be about earlier work):
+The end of the session, oldest first, up to now (compare what the agent just did against the task's overall goal above — recent turns may be a sub-step or a side tangent):
 ${transcript}
 
-Stages: research (reading, investigating), plan (working out how, writing a plan), doing (making the change and seeing it through: code, PRs, CI, reviews, merging, deploying, verifying).
+Stages: research (reading, investigating), plan (working out how, writing a plan), doing (making the change and seeing it through: code, PRs, CI, reviews, merging, deploying, verifying). Keep a "doing" task in "doing" while implementation or PR work is underway — a side question or tangent does not move it back to "research".
 
 Reply with only a JSON object, either {"accurate": true} when the board already shows the right thing, or:
 ${fields}
-- stage: where the work is now.
-- status: where it stands now in one short, plain line under 80 characters, like "Opened the PR; CI running". Say what is true now, not what happened ten steps ago.${waitingRules}`;
+- stage: where the overall task is now.
+- status: where the overall task stands now in one short, plain line under 80 characters, like "Opened the PR; CI running". Say what is true now for the main task, not as if finishing a side tangent completed the whole project.${waitingRules}`;
 }
 
 /** The first JSON object in a model's reply, which may wrap it in prose or a code fence. */
@@ -202,38 +221,59 @@ export function parseStatusDecision(reply: string, moment: Moment): StatusDecisi
  * the task waits on stays as it was. A finished task goes to Ready to ship with the agent's last
  * message as its note, for the user to look over as usual.
  */
-export function applyStatusDecision(db: Database, seen: Task, decision: StatusDecision, agentText: string | null, at: string): string | null {
+export function applyStatusDecision(
+  db: Database,
+  seen: Task,
+  decision: StatusDecision,
+  agentText: string | null,
+  at: string,
+  options: StatusApplyOptions = {},
+): string | null {
   if (decision.accurate) return null;
-  return db.transaction(() => applyToCurrent(db, seen, decision, agentText, at)).immediate();
+  return db.transaction(() => applyToCurrent(db, seen, decision, agentText, at, options)).immediate();
 }
 
-function applyToCurrent(db: Database, seen: Task, decision: StatusDecision & { accurate: false }, agentText: string | null, at: string): string | null {
+function applyToCurrent(
+  db: Database,
+  seen: Task,
+  decision: StatusDecision & { accurate: false },
+  agentText: string | null,
+  at: string,
+  options: StatusApplyOptions,
+): string | null {
   const task = getTask(db, seen.id);
   if (!task || task.updatedAt !== seen.updatedAt) return null;
 
-  if (decision.waitingOn === "finished") {
-    if (decision.stage !== task.stage) reportTask(db, task.id, { stage: decision.stage, blocked: null, auto: true, at });
+  const hasOpenPrs = (options.openPrs?.length ?? 0) > 0;
+  // A task already in `doing` with open PRs shouldn't auto-regress to `research` or `plan` on a tangent.
+  const stage: WorkStage = task.stage === "doing" && hasOpenPrs ? "doing" : decision.stage;
+
+  if (decision.waitingOn === "finished" && !hasOpenPrs) {
+    if (stage !== task.stage) reportTask(db, task.id, { stage, blocked: null, auto: true, at });
     finishTask(db, task.id, { note: agentText && clip(agentText, NOTE_CHARS), status: decision.status, auto: true, at });
     return `delivered: ${decision.status}`;
   }
 
-  const blocked = decision.waitingOn
-    ? { on: decision.waitingOn, reason: decision.reason }
-    : // The agent is working, so it isn't waiting on you (or a stale progress note); what it waits on elsewhere stands.
+  // When the model guessed "finished" despite open PRs still in flight, don't auto-deliver: update
+  // status and keep any external wait (or clear stale user blocks so the open PRs drive the card).
+  const waitingOn = decision.waitingOn === "finished" ? null : decision.waitingOn;
+  const blocked = waitingOn
+    ? { on: waitingOn, reason: decision.reason }
+    : // The agent is working (or open PRs prevented auto-finish), so drop stale "me"/legacy progress blocks while keeping external waits.
       task.blockedOn === "others" || task.blockedOn === "hold"
       ? { on: task.blockedOn, reason: task.blockedReason }
       : null;
   const sameBlock = (blocked?.on ?? null) === task.blockedOn && (blocked?.reason ?? null) === task.blockedReason;
-  if (decision.stage === task.stage && decision.status === task.status && sameBlock) return null;
+  if (stage === task.stage && decision.status === task.status && sameBlock) return null;
   reportTask(db, task.id, {
-    stage: decision.stage,
+    stage,
     status: decision.status === task.status ? undefined : decision.status,
     blocked,
     auto: true,
     at,
   });
   const waits = blocked ? `; ${WAITING_TEXT[blocked.on]}${blocked.reason ? `: ${blocked.reason}` : ""}` : "";
-  return `${decision.stage}: ${decision.status}${waits}`;
+  return `${stage}: ${decision.status}${waits}`;
 }
 
 /** The PR steps whose results the watcher can record when the session forgot: a review, a CI fix, and addressing feedback. */

@@ -4,7 +4,7 @@ import type { PullRequest } from "./github.ts";
 import type { FinishedReviewerRun } from "./reviewerRuns.ts";
 import { latestAgentReviews, openBoardStore, recordAgentReview } from "./store.ts";
 import { createTask, finishTask, getTask, linkSession, pauseTask, recordPlan, reportTask } from "./taskStore.ts";
-import { clearUserBlockerOnWork, recordRecoveredReview } from "./watcher.ts";
+import { classifyTaskPrs, clearUserBlockerOnWork, recordRecoveredReview } from "./watcher.ts";
 
 const pr = { repo: "acme/api", number: 7, headSha: "aaa" } as PullRequest;
 const run = (id: string, finishedAt: string, output: string): FinishedReviewerRun => ({ id, startedAt: "2026-11-10T12:00:00.000Z", finishedAt, assignment: "", output });
@@ -75,4 +75,31 @@ test("starting work clears a stale 'waiting on you' block, leaving other blocker
   recordPlan(db, planning.id, "1. Do it", at);
   linkSession(db, planning.id, "/tmp/s-plan.jsonl", at);
   expect(clearUserBlockerOnWork(db, "/tmp/s-plan.jsonl", later)).toBeNull();
+});
+
+test("classifyTaskPrs marks open, draft, and unreachable PRs as open while ignoring merged and closed ones", () => {
+  const result = classifyTaskPrs(
+    [
+      { repo: "acme/api", number: 1 },
+      { repo: "acme/web", number: 2 },
+      { repo: "acme/docs", number: 3 },
+      { repo: "acme/cli", number: 4 },
+      { repo: "acme/ops", number: 5 },
+    ],
+    [
+      { state: "OPEN", isDraft: false, title: "Open PR" },
+      { state: "OPEN", isDraft: true, title: "Draft PR" },
+      { state: "MERGED", isDraft: false, title: "Merged PR" },
+      { state: "CLOSED", isDraft: false, title: "Closed PR" },
+      null,
+    ],
+  );
+  expect(result.prs).toEqual([
+    { ref: "acme/api#1", state: "open", title: "Open PR" },
+    { ref: "acme/web#2", state: "draft", title: "Draft PR" },
+    { ref: "acme/docs#3", state: "merged", title: "Merged PR" },
+    { ref: "acme/cli#4", state: "closed", title: "Closed PR" },
+    { ref: "acme/ops#5", state: "unknown" },
+  ]);
+  expect(result.openPrs).toEqual(["acme/api#1", "acme/web#2", "acme/ops#5"]);
 });

@@ -16,6 +16,7 @@ import {
   stepPrompt,
   type Moment,
   type RecordableStep,
+  type TaskPrContext,
 } from "./autoStatus.ts";
 import { checkSessionAutoPr } from "./autoPr.ts";
 import { notifyBoardChanged } from "./boardEvents.ts";
@@ -39,7 +40,7 @@ import {
   seenReviewerRuns,
   type AgentReview,
 } from "./store.ts";
-import { currentTask, followsSession, getTask, reportTask, taskRef, type Task } from "./taskStore.ts";
+import { currentTask, followsSession, getTask, linkSessionPrs, reportTask, taskPrs, taskRef, type Task, type TaskPr } from "./taskStore.ts";
 
 /**
  * When relay's watcher looks at a session (see autoStatus.ts for what it does then). Spotting an
@@ -102,12 +103,62 @@ function sessionTask(sessionFile: string): Task | null {
   }
 }
 
+/** Summarizes a task's linked PRs and which ones are still open (treating failed lookups conservatively as open). */
+export function classifyTaskPrs(
+  linked: Pick<TaskPr, "repo" | "number">[],
+  fetched: Array<Pick<PullRequest, "state" | "isDraft" | "title"> | null>,
+): { prs: TaskPrContext[]; openPrs: string[] } {
+  const prs: TaskPrContext[] = linked.map((pr, index) => {
+    const ref = `${pr.repo}#${pr.number}`;
+    const live = fetched[index] ?? null;
+    if (!live) return { ref, state: "unknown" };
+    const state =
+      live.state === "MERGED"
+        ? "merged"
+        : live.state === "CLOSED"
+          ? "closed"
+          : live.isDraft
+            ? "draft"
+            : "open";
+    return { ref, state, title: live.title };
+  });
+  const openPrs = prs.filter((pr) => pr.state === "open" || pr.state === "draft" || pr.state === "unknown").map((pr) => pr.ref);
+  return { prs, openPrs };
+}
+
+async function taskPrContext(taskId: number, moment: Moment): Promise<{ prs: TaskPrContext[]; openPrs: string[] }> {
+  const db = openBoardStore();
+  let linked: TaskPr[];
+  try {
+    if (moment === "stopped") {
+      scanSessions(db);
+      linkSessionPrs(db, new Date().toISOString());
+    }
+    linked = [...taskPrs(db).values()].filter((pr) => pr.taskId === taskId);
+  } finally {
+    db.close();
+  }
+  if (linked.length === 0) return { prs: [], openPrs: [] };
+  if (moment === "working") {
+    return {
+      prs: linked.map((pr) => ({ ref: `${pr.repo}#${pr.number}` })),
+      openPrs: [],
+    };
+  }
+  const config = loadBoardConfig();
+  const fetched = await Promise.all(
+    linked.map((pr) => fetchPullRequest(sourceFor(config, pr.repo), pr.repo, pr.number).catch(() => null)),
+  );
+  return classifyTaskPrs(linked, fetched);
+}
+
 /**
  * Has the model read the session and corrects the task's card from its answer. Says what changed:
  * null for nothing, undefined when there was no usable answer or it's no longer current.
  */
 async function correctCard(task: Task, moment: Moment, messages: Message[], model: string, stillCurrent: () => Promise<boolean>): Promise<string | null | undefined> {
-  const reply = await askModel(statusPrompt(task, moment, renderTranscript(messages), new Date()), model, SYSTEM_PROMPT);
+  const { prs, openPrs } = await taskPrContext(task.id, moment);
+  const reply = await askModel(statusPrompt(task, moment, renderTranscript(messages), new Date(), prs), model, SYSTEM_PROMPT);
   const decision = parseStatusDecision(reply, moment);
   if (!decision) {
     console.error(`watcher: no usable answer for ${taskRef(task.id)}: ${reply.trim().slice(0, 200)}`);
@@ -116,7 +167,7 @@ async function correctCard(task: Task, moment: Moment, messages: Message[], mode
   if (!(await stillCurrent())) return undefined;
   const store = openBoardStore();
   try {
-    return applyStatusDecision(store, task, decision, lastAgentText(messages), new Date().toISOString());
+    return applyStatusDecision(store, task, decision, lastAgentText(messages), new Date().toISOString(), { openPrs });
   } finally {
     store.close();
   }

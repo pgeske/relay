@@ -29,16 +29,15 @@ import {
  * When you create a task on the board, relay names it right away from what you wrote, replacing a
  * stand-in title a few seconds later. Because requests often start vague ("unblock Sam" plus a chat
  * link, or dictated text with transcription errors), relay also reviews open tasks' titles in the
- * background as their sessions uncover what the work is actually about — upgrading vague or drifted
- * titles while leaving clear, accurate ones (and any title you set yourself) untouched.
+ * background until the session uncovers what the original request is actually about — then settles
+ * the title so later sub-steps or side tangents never hijack it.
  */
 
 const TITLE_CHARS = 72;
 /** The model reads this much of what you wrote on initial naming; a title doesn't need the rest. */
 const REQUEST_CHARS = 4000;
-/** Budget for each end of a session's conversation when refining a title. */
-const HEAD_CHARS = 4500;
-const TAIL_CHARS = 4500;
+/** Budget for the start of a session's conversation when refining a vague title. */
+const HEAD_CHARS = 8000;
 const TURN_CHARS = 1000;
 
 /** Give initial `nameTask` a minute on a brand-new task before background review steps in. */
@@ -127,11 +126,14 @@ export async function nameTask(taskId: number, request: string, provisional: str
 
 // Background title refinement
 
-export type TitleDecision = { keep: true } | { keep: false; title: string };
+export type TitleDecision =
+  | { keep: true; settled: boolean }
+  | { keep: false; title: string; settled: boolean };
 
 /**
- * Formats a session's conversation for title review: both the start (where the agent read links
- * and uncovered the real problem) and the end (what the work actually became), with no duplicates.
+ * Formats the start of a session's conversation for title review — where the user stated the
+ * request and the agent read links or uncovered what a vague request is actually about. Later turns
+ * are intentionally omitted so sub-steps or side tangents don't rewrite the task's title.
  */
 export function renderTitleTranscript(turns: ConversationTurn[]): string {
   const lines = turns.map((turn) => `${turn.role === "user" ? "USER" : "AGENT"}: ${clip(turn.text, TURN_CHARS)}`);
@@ -139,29 +141,13 @@ export function renderTitleTranscript(turns: ConversationTurn[]): string {
 
   const head: string[] = [];
   let headSize = 0;
-  let headCount = 0;
   for (const line of lines) {
-    if (headCount > 0 && headSize + line.length + 1 > HEAD_CHARS) break;
+    if (head.length > 0 && headSize + line.length + 1 > HEAD_CHARS) break;
     head.push(line);
     headSize += line.length + 1;
-    headCount++;
   }
-  if (headCount === lines.length) return head.join("\n");
-
-  const tail: string[] = [];
-  let tailSize = 0;
-  let tailStart = lines.length;
-  for (let i = lines.length - 1; i >= headCount; i--) {
-    const line = lines[i];
-    if (tail.length > 0 && tailSize + line.length + 1 > TAIL_CHARS) break;
-    tail.push(line);
-    tailSize += line.length + 1;
-    tailStart = i;
-  }
-  tail.reverse();
-
-  if (tailStart === headCount) return [...head, ...tail].join("\n");
-  return [...head, "… (middle of session omitted) …", ...tail].join("\n");
+  if (head.length === lines.length) return head.join("\n");
+  return [...head, "… (later turns omitted) …"].join("\n");
 }
 
 /** Fingerprint of everything a title review looks at, so unchanged tasks cost zero model calls. */
@@ -169,10 +155,7 @@ export function titleBasis(task: Task, prs: string[], sessionSizes: Array<[strin
   const payload = JSON.stringify([
     task.title,
     task.details ?? "",
-    task.status ?? "",
-    task.blockedReason ?? "",
     task.plan ?? "",
-    task.finishNote ?? "",
     prs,
     sessionSizes,
   ]);
@@ -181,46 +164,48 @@ export function titleBasis(task: Task, prs: string[], sessionSizes: Array<[strin
 
 export function titleReviewPrompt(task: Task, prs: string[], transcript: string): string {
   const sections: string[] = [`Current title: ${task.title}`, `Stage: ${task.stage}`];
-  if (task.details) sections.push(`What the user asked for:\n${clip(task.details, 1200)}`);
-  if (task.status) sections.push(`Current status: ${task.status}`);
-  if (task.blockedReason) sections.push(`Waiting on: ${task.blockedReason}`);
+  if (task.details) sections.push(`What the user asked for:\n${clip(task.details, 1500)}`);
   if (prs.length > 0) sections.push(`Linked PRs: ${prs.join(", ")}`);
   if (task.plan) sections.push(`Plan:\n${clip(task.plan, 1500)}`);
-  if (task.finishNote) sections.push(`Delivery note:\n${clip(task.finishNote, 1200)}`);
-  if (transcript) sections.push(`Session conversation:\n${transcript}`);
+  if (transcript) sections.push(`Session start:\n${transcript}`);
+  else if (!task.details && task.status) sections.push(`Initial status: ${task.status}`);
 
-  return `Someone juggles many tasks at once on a task board, each worked on by an AI agent. Decide whether this task's title clearly says what it is actually about so the user recognizes it days later without clicking in or remembering a chat link.
+  return `Someone juggles many tasks at once on a task board, each worked on by an AI agent. Decide whether this task's title clearly names the OVERALL goal the user created this task for, so they recognize it days later without clicking in or remembering a chat link.
 
 ${sections.join("\n\n")}
 
 Rules:
-- Reply {"keep": true} when the current title ALREADY names the concrete thing being worked on (the specific service, component, repo/PR, bug, feature, or topic) and matches what the session is actually doing. Keep clear titles stable — never rewrite one just to rephrase it, and never put transient status (like "waiting on review", "CI running", or "blocked by freeze") in the title.
-- Reply {"keep": false, "title": "..."} when the current title:
+- Anchor to the original task scope ("What the user asked for", linked PRs, and the start of the session). A task's title names the overall project or goal — NEVER a single sub-step (writing a doc, fixing CI, tweaking config, drafting a flag) or a side tangent / rabbit hole that came up during the session.
+- Reply {"keep": true} when the current title ALREADY names the concrete overall subject (specific service, component, repo/PR, bug, feature, or topic) of the original request. Keep clear titles stable — never rewrite one just to rephrase it, never narrow a broader project title to a smaller piece of work or a tangent, and never put transient status (like "waiting on review", "CI running", or "blocked by freeze") in the title.
+- Reply {"keep": true, "still_vague": true} when the current title is still vague, generic, or a raw URL/prompt, AND the context so far hasn't uncovered what the original request is actually about yet (so relay should check again later).
+- Reply {"keep": false, "title": "..."} ONLY when the current title:
   - is vague or generic (like "Unblock Sam and root-cause the issue", "Review PR and stamp if approved", "Help Alex with his request", "Investigate feature flag issue", "Unblock people in Slack thread"),
   - has dictation/transcription typos that the session clarified,
   - is a raw/clipped prompt or URL, or
-  - no longer matches the real work the session uncovered or pivoted to.
+  - clearly misstated the original request before the session uncovered what that request was really about.
+  Include "still_vague": true alongside "keep": false only if even the upgraded title is still missing the specific subject.
 - When writing a new title:
-  - Name the concrete action AND the specific subject (service, component, repo/PR, bug, feature, or topic; include a person's name when helping, unblocking, or reviewing their work).
+  - Name the concrete action AND the specific subject of the overall task (service, component, repo/PR, bug, feature, or topic; include a person's name when helping, unblocking, or reviewing their work).
   - Examples of good upgrades:
     - "Unblock Sam and root-cause the issue" → "Fix local dev auth allowlist blocking Sam"
     - "Review PR and stamp if approved" → "Review acme/billing#42 retry logic"
     - "Help Alex with his request" → "Deploy cache config to EU staging for Alex"
   - Plain English, sentence case, under 65 characters, no quotes, no trailing period, no task IDs (like T-12), no current status.
 
-Reply with only a JSON object: {"keep": true} or {"keep": false, "title": "..."}.`;
+Reply with only a JSON object: {"keep": true}, {"keep": true, "still_vague": true}, or {"keep": false, "title": "..."}.`;
 }
 
 /** Reads the model's title decision; null when unusable. */
 export function parseTitleDecision(reply: string, currentTitle: string): TitleDecision | null {
   const answer = jsonObject(reply);
   if (!answer || typeof answer.keep !== "boolean") return null;
-  if (answer.keep) return { keep: true };
+  const settled = answer.still_vague !== true;
+  if (answer.keep) return { keep: true, settled };
   if (typeof answer.title !== "string") return null;
   const title = parseTitle(answer.title);
   if (!title) return null;
-  if (title === currentTitle) return { keep: true };
-  return { keep: false, title };
+  if (title === currentTitle) return { keep: true, settled };
+  return { keep: false, title, settled };
 }
 
 /** Whether an open task's title is ready to be reviewed right now. */
@@ -231,7 +216,7 @@ export function isTitleReviewDue(
   now: Date,
   state: { working: boolean; hasActivity: boolean; isProvisional: boolean },
 ): boolean {
-  if (task.stage === "done" || task.titleLocked) return false;
+  if (task.stage === "done" || task.titleLocked || review?.settled) return false;
   if (!state.hasActivity) {
     // Wait for initial `nameTask` on brand-new ideas; only step in later if it still has a raw stand-in title.
     if (!state.isProvisional) return false;
@@ -317,7 +302,7 @@ export async function refineTaskTitles(
     const size = sessionFile ? await statSize(sessionFile) : 0;
     const sessionSizes: Array<[string, number]> = sessionFile ? [[sessionFile, size]] : [];
     const prs = prsByTask.get(task.id) ?? [];
-    const hasNonSessionActivity = Boolean(task.status || task.plan || task.finishNote || prs.length > 0);
+    const hasNonSessionActivity = Boolean(task.status || task.plan || prs.length > 0);
     const hasActivity = hasNonSessionActivity || size > 0;
     const isProvisional = Boolean(task.details && task.title === provisionalTitle(task.details));
     const basis = titleBasis(task, prs, sessionSizes);
@@ -355,14 +340,14 @@ export async function refineTaskTitles(
     badReplyUntil.delete(candidate.task.id);
 
     if (decision.keep) {
-      saveTitleReview(db, candidate.task.id, candidate.basis, at);
+      saveTitleReview(db, candidate.task.id, candidate.basis, at, decision.settled);
       continue;
     }
 
     if (retitleTask(db, candidate.task.id, candidate.task.title, decision.title, { recordEvent: true, auto: true, at })) {
       clearEmptyWorkstream(db, candidate.task.id);
       const finalBasis = titleBasis({ ...candidate.task, title: decision.title }, candidate.prs, candidate.sessionSizes);
-      saveTitleReview(db, candidate.task.id, finalBasis, at);
+      saveTitleReview(db, candidate.task.id, finalBasis, at, decision.settled);
       console.log(`titles: refined ${taskRef(candidate.task.id)} "${candidate.task.title}" → "${decision.title}"`);
       anyChanged = true;
     }

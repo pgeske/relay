@@ -267,8 +267,13 @@ export function createTaskTables(db: Database): void {
   db.run(`CREATE TABLE IF NOT EXISTS task_title_reviews (
     task_id INTEGER PRIMARY KEY,
     basis TEXT NOT NULL,
-    at TEXT NOT NULL
+    at TEXT NOT NULL,
+    settled INTEGER NOT NULL DEFAULT 0
   )`);
+  const titleReviewColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('task_title_reviews')").all();
+  if (!titleReviewColumns.some((column) => column.name === "settled")) {
+    db.run("ALTER TABLE task_title_reviews ADD COLUMN settled INTEGER NOT NULL DEFAULT 0");
+  }
   // Whether a "waiting on others" text describes people you can bump or an unmovable hold.
   db.run(`CREATE TABLE IF NOT EXISTS wait_kinds (
     text TEXT PRIMARY KEY,
@@ -685,19 +690,20 @@ export function saveTextBriefs(db: Database, briefs: Map<string, string>, at: st
   })();
 }
 
-/** When relay last checked each task's title, and the input fingerprint it checked against. */
+/** When relay last checked each task's title, the input fingerprint it checked against, and whether the title is already concrete and settled. */
 export interface TitleReview {
   basis: string;
   at: string;
+  settled: boolean;
 }
 
 export function titleReviews(db: Database): Map<number, TitleReview> {
-  const rows = db.query<{ task_id: number; basis: string; at: string }, []>("SELECT task_id, basis, at FROM task_title_reviews").all();
-  return new Map(rows.map((row) => [row.task_id, { basis: row.basis, at: row.at }]));
+  const rows = db.query<{ task_id: number; basis: string; at: string; settled: number }, []>("SELECT task_id, basis, at, settled FROM task_title_reviews").all();
+  return new Map(rows.map((row) => [row.task_id, { basis: row.basis, at: row.at, settled: row.settled !== 0 }]));
 }
 
-export function saveTitleReview(db: Database, taskId: number, basis: string, at: string): void {
-  db.query("INSERT OR REPLACE INTO task_title_reviews (task_id, basis, at) VALUES (?, ?, ?)").run(taskId, basis, at);
+export function saveTitleReview(db: Database, taskId: number, basis: string, at: string, settled = false): void {
+  db.query("INSERT OR REPLACE INTO task_title_reviews (task_id, basis, at, settled) VALUES (?, ?, ?, ?)").run(taskId, basis, at, settled ? 1 : 0);
 }
 
 /** Cached classifications of waiting-on-others texts into `people` (bumpable) vs `hold` (unmovable). */
