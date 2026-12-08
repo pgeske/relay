@@ -50,7 +50,7 @@ relay task update --blocked-on others --bumped --reason "Bumped the storage team
 - When that update is your last step before you stop, relay takes your word for it. Any update with neither clears the block, so repeat it while it holds.
 - Stopping because the work is finished? Run `relay task done` instead (below). Stopping after `relay task plan` needs nothing more.
 
-**4. Finishing.** When the work is finished by the task's own bar (merged, rolled out, verified, answered), say so with a note on what you did and how you checked it. The board shows that note on the task's card, so write it for the user to verify at a glance: the outcome first, then the evidence. The task waits in the board's **Ready to ship** column until the user looks: **Ship It** moves it to Shipped and closes its idle sessions' tabs; **Not Yet** sends it back and shows them this session, to tell you what's missing. Any `relay task update` after that takes it out of Ready to ship again; pick the work back up, and run `relay task done` again once it's finished.
+**4. Finishing.** When the work is finished by the task's own bar (merged, rolled out, verified, answered), say so with a note on what you did and how you checked it. Only run `relay task done` when the task's original goal is complete — never when you only finished a sub-step or a side tangent while the main task (or its open PRs) is still underway. The board shows that note on the task's card, so write it for the user to verify at a glance: the outcome first, then the evidence. The task waits in the board's **Ready to ship** column until the user looks: **Ship It** moves it to Shipped and closes its idle sessions' tabs; **Not Yet** sends it back and shows them this session, to tell you what's missing. Any `relay task update` after that takes it out of Ready to ship again; pick the work back up, and run `relay task done` again once it's finished.
 
 ```sh
 relay task done --status "Rolled out to every staging datacenter" --summary - <<'EOF'
@@ -62,7 +62,7 @@ EOF
 
 - `relay task update --pr <url>` adds a PR this session didn't open; PRs it opens join the task on their own.
 - `relay task update --stage <stage> --status "<line>"` is there when the auto status is wrong or you want to say something specific. Stages, in order: `research`, `plan`, `doing` (making the change and seeing it through: PRs, merging, deploying, verifying). Only the user moves a task to `done`.
-- `relay task update --title "<clear title>"` renames the task when you uncover what a vague request is really about (without clearing its blocker).
+- `relay task update --title "<clear title>"` renames the task when you uncover what a vague request is really about (without clearing its blocker) — never to narrow it to a sub-step or a side tangent.
 - The user can **block** a task on the board to set it aside: it moves to the Blocked column and stays there until they unblock it or you finish it. That's separate from `--blocked-on`, which is what you say it waits on.
 - `relay task depend T-12` records that this session's task depends on T-12; `relay task undepend T-12` removes the link. To name both tasks, use `relay task depend T-15 T-12` (T-15 depends on T-12). Links show on the board and in `relay task show`; they don't change the task's stage or whose turn it is.
 

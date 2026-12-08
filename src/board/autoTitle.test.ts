@@ -44,18 +44,25 @@ test("relay's title replaces only the expected unlocked title and leaves updated
   db.close();
 });
 
-test("parseTitleDecision handles keep, update, same-title no-op, and bad replies", () => {
-  expect(parseTitleDecision('{"keep": true}', "Fix billing retries")).toEqual({ keep: true });
+test("parseTitleDecision handles keep, still_vague, update, same-title no-op, and bad replies", () => {
+  expect(parseTitleDecision('{"keep": true}', "Fix billing retries")).toEqual({ keep: true, settled: true });
+  expect(parseTitleDecision('{"keep": true, "still_vague": true}', "Unblock Sam")).toEqual({ keep: true, settled: false });
   expect(parseTitleDecision('```json\n{"keep": false, "title": "Fix local dev auth allowlist for Sam."}\n```', "Unblock Sam")).toEqual({
     keep: false,
     title: "Fix local dev auth allowlist for Sam",
+    settled: true,
   });
-  expect(parseTitleDecision('{"keep": false, "title": "Fix billing retries"}', "Fix billing retries")).toEqual({ keep: true });
+  expect(parseTitleDecision('{"keep": false, "title": "Investigate Sam\'s deploy blocker", "still_vague": true}', "Unblock Sam")).toEqual({
+    keep: false,
+    title: "Investigate Sam's deploy blocker",
+    settled: false,
+  });
+  expect(parseTitleDecision('{"keep": false, "title": "Fix billing retries"}', "Fix billing retries")).toEqual({ keep: true, settled: true });
   expect(parseTitleDecision("not json", "Unblock Sam")).toBeNull();
   expect(parseTitleDecision('{"keep": false, "title": "   "}', "Unblock Sam")).toBeNull();
 });
 
-test("renderTitleTranscript keeps both start and end of long sessions without duplicating turns", () => {
+test("renderTitleTranscript keeps only the start of long sessions so later tangents don't rewrite the title", () => {
   const short: ConversationTurn[] = [
     { role: "user", text: "Unblock Sam" },
     { role: "assistant", text: "Local dev auth is missing the staging allowlist." },
@@ -68,8 +75,8 @@ test("renderTitleTranscript keeps both start and end of long sessions without du
   }));
   const rendered = renderTitleTranscript(long);
   expect(rendered).toContain("USER: turn-0 ");
-  expect(rendered).toContain("… (middle of session omitted) …");
-  expect(rendered).toContain("AGENT: turn-19 ");
+  expect(rendered).toContain("… (later turns omitted) …");
+  expect(rendered).not.toContain("turn-19 ");
 });
 
 test("refineTaskTitles upgrades vague titles from session context, clears empty workstreams, and stays quiet when unchanged", async () => {
@@ -106,14 +113,26 @@ test("refineTaskTitles upgrades vague titles from session context, clears empty 
   expect(prompts).toHaveLength(1);
   expect(prompts[0]).toContain("acme/api#42");
   expect(prompts[0]).toContain("Local dev auth is missing the staging allowlist");
+  // Transient status is omitted when details/transcript are present so tangents don't skew title review.
+  expect(prompts[0]).not.toContain("PR #42 waiting on freeze");
   expect(getTask(db, task.id)).toMatchObject({ title: "Fix local dev auth allowlist blocking Sam", updatedAt: at });
   expect(taskEvents(db).get(task.id)?.[0]).toMatchObject({ kind: "retitled", text: "Fix local dev auth allowlist blocking Sam", auto: true });
   // Previously ungrouped (null) task is cleared so grouping can place it now.
   expect(taskWorkstreams(db).has(task.id)).toBe(false);
 
-  // Next cycle with nothing changed: zero model calls.
-  await refineTaskTitles(db, ask, new Date("2026-11-10T10:20:00.000Z"), deps);
+  // Once settled, even later session growth from a side tangent triggers zero model calls.
+  await refineTaskTitles(db, ask, new Date("2026-11-10T10:20:00.000Z"), {
+    ...deps,
+    statSize: async () => 64_000,
+    readText: async () => [
+      { role: "user", text: "https://chat.example.com/p123 Please unblock Sam" },
+      { role: "assistant", text: "Local dev auth is missing the staging allowlist; opened acme/api#42." },
+      { role: "user", text: "Side tangent: switch my editor theme to dark mode" },
+      { role: "assistant", text: "Done — switched your editor theme to dark mode." },
+    ],
+  });
   expect(prompts).toHaveLength(1);
+  expect(getTask(db, task.id)?.title).toBe("Fix local dev auth allowlist blocking Sam");
   db.close();
 });
 
@@ -154,53 +173,66 @@ test("refineTaskTitles waits for an assistant reply on turn 1, respects cooldown
   expect(done.stage).toBe("done");
 
   let calls = 0;
-  const ask = async () => {
+  const stillVagueAsk = async () => {
     calls++;
-    return JSON.stringify({ keep: false, title: "Deploy cache config to EU staging for Alex" });
+    return JSON.stringify({ keep: true, still_vague: true });
   };
 
   // Turn 1 before assistant has replied: skip without calling the model or recording a review.
-  await refineTaskTitles(db, ask, new Date("2026-11-10T10:00:20.000Z"), {
+  await refineTaskTitles(db, stillVagueAsk, new Date("2026-11-10T10:00:20.000Z"), {
     readText: async () => [{ role: "user", text: "Help Alex" }],
     statSize: async () => 500,
     workingSessions: async () => new Set(["/tmp/alex.jsonl"]),
   });
   expect(calls).toBe(0);
 
-  // Assistant replies while working: reviewed right away.
-  await refineTaskTitles(db, ask, new Date("2026-11-10T10:00:40.000Z"), {
+  // Assistant replies while working, but hasn't uncovered the concrete subject yet: stays unsettled.
+  await refineTaskTitles(db, stillVagueAsk, new Date("2026-11-10T10:00:40.000Z"), {
     readText: async () => [
       { role: "user", text: "Help Alex" },
-      { role: "assistant", text: "Alex needs cache config deployed to EU staging." },
+      { role: "assistant", text: "Checking Alex's thread now." },
     ],
     statSize: async () => 1500,
     workingSessions: async () => new Set(["/tmp/alex.jsonl"]),
   });
   expect(calls).toBe(1);
-  expect(getTask(db, fresh.id)?.title).toBe("Deploy cache config to EU staging for Alex");
+  expect(getTask(db, fresh.id)?.title).toBe("Help Alex with his request");
 
   // Session grows 30s later while still working: inside 2m working cooldown, so skipped.
-  await refineTaskTitles(db, ask, new Date("2026-11-10T10:01:10.000Z"), {
+  await refineTaskTitles(db, stillVagueAsk, new Date("2026-11-10T10:01:10.000Z"), {
     readText: async () => [
       { role: "user", text: "Help Alex" },
-      { role: "assistant", text: "Applying EU staging config." },
+      { role: "assistant", text: "Alex needs cache config deployed to EU staging." },
     ],
     statSize: async () => 3000,
     workingSessions: async () => new Set(["/tmp/alex.jsonl"]),
   });
   expect(calls).toBe(1);
 
-  // Session stops 30s after review: past 15s idle settle, so re-checked once.
-  const keepAsk = async () => {
+  // Session stops 30s after review: past 15s idle settle, so re-checked and upgraded to a settled title.
+  const concreteAsk = async () => {
     calls++;
-    return JSON.stringify({ keep: true });
+    return JSON.stringify({ keep: false, title: "Deploy cache config to EU staging for Alex" });
   };
-  await refineTaskTitles(db, keepAsk, new Date("2026-11-10T10:01:10.000Z"), {
+  await refineTaskTitles(db, concreteAsk, new Date("2026-11-10T10:01:10.000Z"), {
     readText: async () => [
       { role: "user", text: "Help Alex" },
-      { role: "assistant", text: "Applied EU staging config." },
+      { role: "assistant", text: "Alex needs cache config deployed to EU staging." },
     ],
     statSize: async () => 3000,
+    workingSessions: async () => new Set(),
+  });
+  expect(calls).toBe(2);
+  expect(getTask(db, fresh.id)?.title).toBe("Deploy cache config to EU staging for Alex");
+
+  // Once settled, further session growth never re-triggers title review.
+  await refineTaskTitles(db, concreteAsk, new Date("2026-11-10T10:10:00.000Z"), {
+    readText: async () => [
+      { role: "user", text: "Help Alex" },
+      { role: "assistant", text: "Alex needs cache config deployed to EU staging." },
+      { role: "user", text: "By the way, fix my shell alias" },
+    ],
+    statSize: async () => 9000,
     workingSessions: async () => new Set(),
   });
   expect(calls).toBe(2);
