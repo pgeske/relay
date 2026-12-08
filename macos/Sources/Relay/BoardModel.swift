@@ -111,16 +111,8 @@ final class BoardModel {
         taskColumns.first { $0.id == "done" }?.cards ?? []
     }
 
-    /// Where tasks stood when you last looked away from the board; nil until you first do.
-    private(set) var lastLook: LastLook? = LastLook.saved
-    private var lookingSince: Date?
-
-    /// The tasks that moved since you last looked, what needs you first.
-    var changesSinceLastLook: [TaskChange] { lastLook?.changes(in: taskColumns) ?? [] }
-
     /// The window came to the front: fetch fresh local state right away and make sure live streaming is up.
     func startedLooking() {
-        lookingSince = .now
         if isLive {
             Task { await refreshLocal() }
         } else if pollLoop != nil {
@@ -129,23 +121,6 @@ final class BoardModel {
             startStream()
         }
     }
-
-    /// The window went to the back. Only a look of a few seconds counts, so a glance at the board
-    /// doesn't clear what's new before you read it.
-    func stoppedLooking() {
-        defer { lookingSince = nil }
-        guard let lookingSince, Date.now.timeIntervalSince(lookingSince) >= 3 else { return }
-        markSeen()
-    }
-
-    /// Takes the board as it is now as seen.
-    func markSeen() {
-        guard board?.tasks != nil else { return }
-        let look = LastLook(at: .now, columns: taskColumns)
-        lastLook = look
-        look.save()
-    }
-
     func start() {
         if streamLoop == nil && pollLoop == nil { startStream() }
     }

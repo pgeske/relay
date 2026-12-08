@@ -137,112 +137,6 @@ struct Note: Hashable {
     var steps: [String]
 }
 
-/// Turns a Markdown note into a few plain lines for inline previews, keeping inline styling.
-private func markdownPreview(_ text: String) -> AttributedString {
-    let lines = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix("```") else { return nil }
-        return trimmed.replacing(/^(#+|[-*+]|\d+[.)])\s+/, with: "")
-    }
-    let plain = lines.joined(separator: "\n")
-    return (try? AttributedString(markdown: plain, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(plain)
-}
-
-/// The agent's plan, unwrapped right on the lead card while it waits for your approval.
-/// Clicking it shows the whole plan, with Approve Plan.
-struct PlanNote: View {
-    let card: TaskCard
-    let plan: Plan
-
-    @State private var hovering = false
-    @State private var showing = false
-
-    var body: some View {
-        Button { showing = true } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "list.number")
-                    Text("Plan")
-                    if let since = card.turn.since {
-                        Text(verbatim: "· \(since)").foregroundStyle(Color.boardBlue.opacity(0.75))
-                    }
-                    Spacer(minLength: 4)
-                    Text("Read it all").font(.zoomed(.caption)).opacity(hovering ? 1 : 0)
-                }
-                .font(.zoomed(.subheadline).weight(.semibold))
-                .foregroundStyle(Color.boardBlue)
-                Text(markdownPreview(plan.text))
-                    .font(.zoomed(.subheadline))
-                    .foregroundStyle(.primary.opacity(0.85))
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.boardBlue.opacity(hovering ? 0.14 : 0.09), in: .rect(cornerRadius: 8))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .pointerStyle(.link)
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help("Read the full plan before approving")
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
-            NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showing)
-        }
-    }
-}
-
-/// What the agent delivered, unwrapped right on its card: when, and the start of its note on what
-/// it did and how it checked, to look over before you ship it. Clicking it shows the whole note,
-/// with Ship It and Not Yet.
-struct DeliveryNote: View {
-    let card: TaskCard
-    let finish: Finish
-
-    @State private var hovering = false
-    @State private var showing = false
-
-    var body: some View {
-        Button { showing = true } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "gift.fill")
-                    Text("Delivered")
-                    if let since = card.turn.since {
-                        Text(verbatim: "· \(since)").foregroundStyle(Color.boardGreen.opacity(0.75))
-                    }
-                    Spacer(minLength: 4)
-                    Text("Read it all").font(.zoomed(.caption)).opacity(hovering ? 1 : 0)
-                }
-                .font(.zoomed(.subheadline).weight(.semibold))
-                .foregroundStyle(Color.boardGreen)
-                Text(markdownPreview(text))
-                    .font(.zoomed(.subheadline))
-                    .foregroundStyle(.primary.opacity(0.85))
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Color.boardGreen.opacity(hovering ? 0.14 : 0.09), in: .rect(cornerRadius: 8))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .pointerStyle(.link)
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help("Read what the agent did and how it checked")
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
-            NotePopover(note: Note(symbol: "gift", title: "Delivered", text: text, at: finish.at, steps: ["ship", "send-back"]), card: card, isPresented: $showing)
-        }
-    }
-
-    private var text: String { finish.text ?? "The agent didn't say what it did." }
-}
-
 /// A note as the agent wrote it, with its steps (Approve Plan; Ship It, Not Yet) while they wait for you.
 struct NotePopover: View {
     let note: Note
@@ -681,25 +575,38 @@ struct DoneRow: View {
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        HStack(alignment: .center, spacing: 8 * space) {
-            Image(systemName: "checkmark").font(.zoomed(size: 9, weight: .bold)).foregroundStyle(Color.boardGreen.opacity(0.7))
-            Text(card.ref).font(.zoomed(.caption)).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 30 * zoom, alignment: .leading).fixedSize()
-            Text(card.title).font(.zoomed(.callout).weight(.medium)).truncationMode(.tail).help(card.title)
+        HStack(alignment: .center, spacing: 10 * space) {
+            Image(systemName: "checkmark")
+                .font(.zoomed(size: 9, weight: .bold))
+                .foregroundStyle(Color.boardGreen.opacity(0.75))
+                .frame(width: 16 * zoom, alignment: .center)
+            Text(card.title)
+                .font(.zoomed(.callout))
+                .foregroundStyle(.secondary)
+                .truncationMode(.tail)
             Spacer(minLength: 8)
             if let ago = card.turn.reason {
-                Text(ago).font(.zoomed(.caption)).foregroundStyle(.tertiary).fixedSize().help("Shipped \(ago)")
+                Text(ago)
+                    .font(.zoomed(.caption))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+                    .help("Shipped \(ago)")
             }
-            CardMenu { TaskMenuItems(card: card) }
+            CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
+                .padding(.trailing, 4 * zoom)
+                .opacity(hovering || showingDetails ? 1 : 0)
+                .animation(.easeOut(duration: 0.12), value: hovering || showingDetails)
         }
         .lineLimit(1)
-        .padding(.horizontal, 12 * space)
-        .padding(.vertical, 8 * space)
-        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear)
+        .padding(.horizontal, 8 * space)
+        .padding(.vertical, 7 * space)
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, -8 * space)
         .contentShape(.rect)
         .onTapGesture { showingDetails = true }
         .popover(isPresented: $showingDetails, arrowEdge: .bottom) { TaskDetailsPopover(card: card, isPresented: $showingDetails) }
         .onHover { hovering = $0 }
-        .contextMenu { TaskMenuItems(card: card) }
+        .contextMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
     }
 }
 
