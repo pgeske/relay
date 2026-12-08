@@ -595,6 +595,7 @@ struct DoneRow: View {
             CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
                 .padding(.trailing, 6 * zoom)
                 .opacity(hovering || showingDetails ? 1 : 0)
+                .allowsHitTesting(hovering || showingDetails)
                 .animation(.easeOut(duration: 0.12), value: hovering || showingDetails)
         }
         .lineLimit(1)

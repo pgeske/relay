@@ -484,6 +484,7 @@ private struct OverviewRow: View {
                 }
                 .padding(.trailing, 6 * zoom)
                 .opacity(showSecondaryControls ? 1 : 0)
+                .allowsHitTesting(showSecondaryControls)
                 .animation(.easeOut(duration: 0.12), value: showSecondaryControls)
                 actionSlot
             }
@@ -609,14 +610,20 @@ private struct RowActionButton: View {
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        Button(action: action) {
+        let activeHover = hovering && !sending
+        Button {
+            guard !sending else { return }
+            action()
+        } label: {
             HStack(spacing: 5 * space) {
-                if sending {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.zoomed(size: 10, weight: .semibold))
+                Group {
+                    if sending {
+                        Spinner()
+                    } else {
+                        Image(systemName: symbol)
+                    }
                 }
+                .font(.zoomed(size: 10, weight: .semibold))
                 Text(title)
                     .font(.zoomed(.subheadline).weight(.semibold))
             }
@@ -624,19 +631,19 @@ private struct RowActionButton: View {
             .padding(.horizontal, 11 * space)
             .padding(.vertical, 5 * space)
             .frame(minHeight: 26 * zoom)
-            .background(tint.opacity(hovering ? 0.22 : 0.13), in: .capsule)
+            .background(tint.opacity(activeHover ? 0.22 : 0.13), in: .capsule)
             .overlay {
                 Capsule()
-                    .strokeBorder(tint.opacity(hovering ? 0.45 : 0.25), lineWidth: 1)
+                    .strokeBorder(tint.opacity(activeHover ? 0.45 : 0.25), lineWidth: 1)
             }
+            .opacity(sending ? 0.65 : 1)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .disabled(sending)
         .onHover { hovering = $0 }
-        .pointerStyle(.link)
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .pointerStyle(sending ? nil : .link)
+        .animation(.easeOut(duration: 0.12), value: activeHover)
         .help(help)
     }
 }
