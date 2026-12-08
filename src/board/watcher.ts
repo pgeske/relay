@@ -140,10 +140,10 @@ async function taskPrContext(taskId: number, moment: Moment): Promise<{ prs: Tas
   }
   if (linked.length === 0) return { prs: [], openPrs: [] };
   if (moment === "working") {
-    return {
-      prs: linked.map((pr) => ({ ref: `${pr.repo}#${pr.number}` })),
-      openPrs: [],
-    };
+    // Working turns never mark a task finished, so skip live GitHub lookups; passing linked refs
+    // as openPrs still keeps a `doing` task with PRs from auto-regressing to `research`/`plan`.
+    const refs = linked.map((pr) => `${pr.repo}#${pr.number}`);
+    return { prs: refs.map((ref) => ({ ref })), openPrs: refs };
   }
   const config = loadBoardConfig();
   const fetched = await Promise.all(
