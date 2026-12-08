@@ -79,15 +79,13 @@ struct BoardWindow: View {
                 model.terminal.focus()
             }
         }
-        // Tasks says what moved since you last looked away.
+        // Refresh local state when returning to the window, and restore terminal focus if needed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.startedLooking()
             if model.section == .sessions && !hasModalOverlay {
                 model.terminal.focus()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in model.stoppedLooking() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in model.stoppedLooking() }
     }
 
     private var hasModalOverlay: Bool {

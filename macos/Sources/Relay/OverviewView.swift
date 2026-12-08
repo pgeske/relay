@@ -1,23 +1,22 @@
 import SwiftUI
 
-/// Your tasks at a glance, for coming back to the board without rereading every card: what needs
-/// you, best first, with the top one ready to act on; then each workstream relay found in a line,
-/// with its open tasks a row each, grouped by its parts. Clicking a row jumps straight into its
-/// session, and its info button opens its full details.
+/// Your tasks as a calm, agent-driven to-do list: grouped automatically into projects and
+/// sub-projects, with lightweight filters when anything needs you. Clicking a row jumps straight
+/// into its session, and its info button opens its full details.
 struct OverviewView: View {
     let overview: Overview
 
     @Environment(BoardModel.self) private var model
+    @State private var filter: TaskFilter = .all
 
     var body: some View {
         let cards = model.taskCards
-        let changes = model.changesSinceLastLook
         let shipped = model.shippedTasks
         if model.taskColumns.allSatisfy(\.cards.isEmpty) && model.untrackedSessions.isEmpty {
             ContentUnavailableView {
                 Label("No tasks yet", systemImage: "checklist")
             } description: {
-                Text("Start one here, or ask any agent in relay to track what it's doing. Agents keep each task's stage and status current.")
+                Text("Start one here, or ask any agent in relay to track what it's doing. Agents keep each task current.")
             } actions: {
                 Button("New Task…") { model.composing = true }
                     .buttonStyle(.glass)
@@ -26,280 +25,272 @@ struct OverviewView: View {
         } else {
             let zoom = Zoom.shared.scale
             let space = Zoom.shared.spacingScale
+            let paths = workstreamPaths(in: overview.workstreams)
+            let needsYouCards = orderedNeedsYou(cards: cards)
+            let toBumpCards = (overview.toBump ?? []).compactMap { cards[$0] }
+            let openCount = openTaskCount(in: overview.workstreams, cards: cards)
+            let activeFilter = effectiveFilter(needsYou: needsYouCards.count, toBump: toBumpCards.count)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !model.untrackedSessions.isEmpty {
                         UntrackedStrip(sessions: model.untrackedSessions)
                             .padding(.bottom, 16 * space)
                     }
-                    let toBump = (overview.toBump ?? []).compactMap { cards[$0] }
-                    UpNextSection(items: overview.upNext.compactMap { item in cards[item.id].map { (item, $0) } }, counts: overview.counts)
-                    if !toBump.isEmpty {
-                        OverviewSectionDivider()
-                        TimeToBumpSection(cards: toBump)
+
+                    if needsYouCards.count > 0 || toBumpCards.count > 0 {
+                        TaskFilterBar(
+                            selection: Binding(
+                                get: { activeFilter },
+                                set: { filter = $0 }
+                            ),
+                            allCount: openCount,
+                            needsYouCount: needsYouCards.count,
+                            toBumpCount: toBumpCards.count
+                        )
+                        .padding(.bottom, 18 * space)
                     }
-                    if let since = model.lastLook?.at, !changes.isEmpty {
-                        OverviewSectionDivider()
-                        SinceLastLookSection(since: since, changes: changes.compactMap { change in cards[change.id].map { (change, $0) } })
-                    }
-                    if !overview.workstreams.isEmpty {
-                        OverviewSectionDivider()
-                        VStack(alignment: .leading, spacing: 12 * space) {
-                            OverviewHeader(title: "Workstreams", symbol: "square.stack.3d.up", tint: .secondary)
-                            VStack(alignment: .leading, spacing: 16 * space) {
-                                ForEach(overview.workstreams) { WorkstreamBlock(workstream: $0, cards: cards) }
+
+                    switch activeFilter {
+                    case .all:
+                        if overview.workstreams.isEmpty {
+                            AllCaughtUpRow()
+                                .padding(.bottom, 12 * space)
+                        } else {
+                            VStack(alignment: .leading, spacing: 24 * space) {
+                                ForEach(overview.workstreams) { workstream in
+                                    WorkstreamBlock(workstream: workstream, cards: cards)
+                                }
+                            }
+                        }
+                    case .needsYou:
+                        TaskRowList {
+                            ForEach(needsYouCards) { card in
+                                OverviewRow(card: card, context: paths[card.id])
+                            }
+                        }
+                    case .toBump:
+                        TaskRowList {
+                            ForEach(toBumpCards) { card in
+                                OverviewRow(card: card, context: paths[card.id])
                             }
                         }
                     }
+
+                    if activeFilter == .all {
+                        NewTaskRow { model.composing = true }
+                            .padding(.top, 14 * space)
+                    }
+
                     if !shipped.isEmpty {
-                        OverviewSectionDivider()
                         ShippedSection(cards: shipped)
+                            .padding(.top, 20 * space)
                     }
                 }
-                .padding(.horizontal, 24 * space)
-                .padding(.vertical, 20 * space)
-                .frame(maxWidth: 920 * zoom, alignment: .leading)
+                .padding(.horizontal, 28 * space)
+                .padding(.vertical, 22 * space)
+                .frame(maxWidth: 800 * zoom, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .environment(\.changedTaskIds, Set(changes.map(\.id)))
         }
     }
-}
 
-/// Clean visual break between top-level sections of the Overview page.
-private struct OverviewSectionDivider: View {
-    var body: some View {
-        Divider()
-            .opacity(0.6)
-            .padding(.vertical, 16 * Zoom.shared.spacingScale)
+    private func effectiveFilter(needsYou: Int, toBump: Int) -> TaskFilter {
+        switch filter {
+        case .all: .all
+        case .needsYou: needsYou > 0 ? .needsYou : .all
+        case .toBump: toBump > 0 ? .toBump : .all
+        }
+    }
+
+    /// Needs-you tasks in the server's priority order (unblocking others first, quick actions next,
+    /// longest waiting next), including any needs-you card not listed in `upNext`.
+    private func orderedNeedsYou(cards: [Int: TaskCard]) -> [TaskCard] {
+        var seen: Set<Int> = []
+        var result: [TaskCard] = []
+        for item in overview.upNext {
+            if let card = cards[item.id], seen.insert(card.id).inserted {
+                result.append(card)
+            }
+        }
+        for column in model.taskColumns where column.id != "done" {
+            for card in column.cards where card.turn.needsYou && seen.insert(card.id).inserted {
+                result.append(card)
+            }
+        }
+        return result
+    }
+
+    private func openTaskCount(in workstreams: [Workstream], cards: [Int: TaskCard]) -> Int {
+        workstreams.reduce(0) { total, ws in
+            let own = ws.taskIds.count { cards[$0] != nil }
+            let parts = ws.parts.reduce(0) { $0 + $1.taskIds.count { cards[$0] != nil } }
+            return total + own + parts
+        }
+    }
+
+    private func workstreamPaths(in workstreams: [Workstream]) -> [Int: String] {
+        var paths: [Int: String] = [:]
+        for ws in workstreams where !ws.id.isEmpty {
+            for id in ws.taskIds { paths[id] = ws.name }
+            for part in ws.parts {
+                for id in part.taskIds { paths[id] = "\(ws.name) › \(part.name)" }
+            }
+        }
+        return paths
     }
 }
 
-private struct ChangedTaskIdsKey: EnvironmentKey {
-    static let defaultValue: Set<Int> = []
+private enum TaskFilter: Hashable {
+    case all
+    case needsYou
+    case toBump
 }
 
-extension EnvironmentValues {
-    /// The tasks that moved since you last looked, which the Overview's rows mark.
-    var changedTaskIds: Set<Int> {
-        get { self[ChangedTaskIdsKey.self] }
-        set { self[ChangedTaskIdsKey.self] = newValue }
-    }
-}
-
-/// What moved while you were away, a row each, what needs you first; Mark Seen clears it.
-private struct SinceLastLookSection: View {
-    let since: Date
-    let changes: [(TaskChange, TaskCard)]
-
-    @Environment(BoardModel.self) private var model
-
-    /// More than this and the rest go behind a count: it's news, not a second board.
-    private let shown = 6
+/// Lightweight filter pills shown only when tasks need you or need a bump.
+private struct TaskFilterBar: View {
+    @Binding var selection: TaskFilter
+    let allCount: Int
+    let needsYouCount: Int
+    let toBumpCount: Int
 
     var body: some View {
         let space = Zoom.shared.spacingScale
-        VStack(alignment: .leading, spacing: 10 * space) {
-            HStack(alignment: .center, spacing: 8 * space) {
-                OverviewHeader(title: "Since you last looked", symbol: "clock.arrow.circlepath", tint: .boardBlue)
-                Text(since, format: .relative(presentation: .named))
-                    .font(.zoomed(.caption))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button("Mark Seen") { withAnimation(.snappy(duration: 0.25)) { model.markSeen() } }
-                    .controlSize(.small)
-                    .help("Clear this list; it fills again with what moves from here on")
+        HStack(spacing: 6 * space) {
+            FilterPill(
+                title: "All",
+                count: allCount,
+                tint: nil,
+                selected: selection == .all
+            ) {
+                selection = .all
             }
-            RowList {
-                // A shipped task's own line already says so ("Shipped 3h ago").
-                ForEach(changes.prefix(shown), id: \.0.id) { change, card in OverviewRow(card: card, detail: card.stage == "done" ? nil : change.label) }
+            if needsYouCount > 0 {
+                FilterPill(
+                    title: "Needs you",
+                    count: needsYouCount,
+                    tint: .boardOrange,
+                    selected: selection == .needsYou
+                ) {
+                    selection = selection == .needsYou ? .all : .needsYou
+                }
             }
-            if changes.count > shown {
-                Text("and \(changes.count - shown) more")
-                    .font(.zoomed(.caption))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4 * space)
+            if toBumpCount > 0 {
+                FilterPill(
+                    title: "To bump",
+                    count: toBumpCount,
+                    tint: .boardAmber,
+                    selected: selection == .toBump
+                ) {
+                    selection = selection == .toBump ? .all : .toBump
+                }
             }
+            Spacer(minLength: 0)
         }
     }
 }
 
-/// Tasks that have been waiting on people for 24h+ and may need a follow-up.
-private struct TimeToBumpSection: View {
-    let cards: [TaskCard]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10 * Zoom.shared.spacingScale) {
-            OverviewHeader(title: "Time to bump", symbol: "bell.badge.fill", tint: .boardAmber)
-            RowList {
-                ForEach(cards) { OverviewRow(card: $0, detail: nil) }
-            }
-        }
-    }
-}
-
-private struct OverviewHeader: View {
+private struct FilterPill: View {
     let title: String
-    let symbol: String
-    let tint: Color
+    let count: Int
+    let tint: Color?
+    let selected: Bool
+    let action: () -> Void
 
-    var body: some View {
-        let zoom = Zoom.shared.scale
-        HStack(alignment: .center, spacing: 8 * zoom) {
-            Image(systemName: symbol)
-                .font(.zoomed(.body).weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 20 * zoom, alignment: .center)
-            Text(title)
-                .font(.zoomed(.title3).weight(.bold))
-        }
-    }
-}
-
-/// What needs you: the best next move on a card of its own, the rest a row each, then how much is
-/// moving without you.
-private struct UpNextSection: View {
-    let items: [(UpNext, TaskCard)]
-    let counts: OverviewCounts
+    @State private var hovering = false
 
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        VStack(alignment: .leading, spacing: 10 * space) {
-            OverviewHeader(title: "Up next", symbol: "hand.raised.fill", tint: .boardOrange)
-            if let (first, card) = items.first {
-                UpNextLead(card: card, item: first)
-                    .id(card.id)
-                if items.count > 1 {
-                    RowList {
-                        ForEach(items.dropFirst(), id: \.0.id) { item, card in OverviewRow(card: card, meta: item.why) }
-                    }
+        let theme = ThemeStore.shared.current
+        Button(action: action) {
+            HStack(spacing: 5 * space) {
+                if let tint {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 6 * zoom, height: 6 * zoom)
                 }
-                Text(othersLine)
-                    .font(.zoomed(.caption))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4 * space)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 8 * space) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.zoomed(.subheadline))
-                        .foregroundStyle(Color.boardGreen)
-                        .frame(width: 16 * zoom)
-                    VStack(alignment: .leading, spacing: 3 * space) {
-                        Text("Nothing needs you right now.")
-                            .font(.zoomed(.subheadline).weight(.medium))
-                            .foregroundStyle(Color.boardGreen)
-                        Text(othersLine)
-                            .font(.zoomed(.caption))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12 * space)
-                .padding(.vertical, 10 * space)
-                .background(ThemeStore.shared.current.cardBackground, in: .rect(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1)
-                }
+                Text(title)
+                    .font(.zoomed(.subheadline).weight(selected ? .semibold : .medium))
+                Text("\(count)")
+                    .font(.zoomed(.caption).weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(selected ? AnyShapeStyle(tint ?? .primary) : AnyShapeStyle(.tertiary))
             }
+            .foregroundStyle(selected ? AnyShapeStyle(tint ?? .primary) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 10 * space)
+            .padding(.vertical, 4 * space)
+            .background(background(theme: theme), in: .capsule)
+            .contentShape(.capsule)
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.easeOut(duration: 0.12), value: selected)
     }
 
-    /// "3 moving without you · 1 to bump · 4 waiting on others · 2 on hold · 1 parked", leaving out what's zero.
-    private var othersLine: String {
-        let parts = [
-            counts.moving > 0 ? "\(counts.moving) moving without you" : nil,
-            (counts.bump ?? 0) > 0 ? "\(counts.bump!) to bump" : nil,
-            counts.waiting > 0 ? "\(counts.waiting) waiting on others" : nil,
-            (counts.hold ?? 0) > 0 ? "\(counts.hold!) on hold" : nil,
-            counts.parked > 0 ? "\(counts.parked) parked" : nil,
-        ].compactMap(\.self)
-        return parts.isEmpty ? "Nothing else open." : parts.joined(separator: " · ")
+    private func background(theme: AppTheme) -> Color {
+        if selected {
+            return tint.map { $0.opacity(0.15) } ?? theme.chipBackground
+        }
+        return hovering ? theme.hoverFill : .clear
     }
 }
 
-/// The best next move: which task it is, what to do next, why it's first, and the buttons that do
-/// it; for a delivery, what the agent did, to look over first.
-private struct UpNextLead: View {
-    let card: TaskCard
-    let item: UpNext
-
-    @State private var showingDetails = false
-
+/// Shown when no open tasks remain (for example, only shipped tasks or untracked sessions exist).
+private struct AllCaughtUpRow: View {
     var body: some View {
+        let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        VStack(alignment: .leading, spacing: 8 * space) {
-            VStack(alignment: .leading, spacing: 4 * space) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(card.ref).monospacedDigit()
-                    if let workstream = item.workstream { Text("·"); Text(workstream) }
-                    if !item.why.isEmpty { Text("·"); Text(item.why) }
-                    Spacer(minLength: 4)
-                    CardMenu { TaskMenuItems(card: card) }
-                }
-                .font(.zoomed(.caption))
+        HStack(spacing: 8 * space) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.zoomed(.body))
+                .foregroundStyle(Color.boardGreen)
+                .frame(width: 18 * zoom)
+            Text("All caught up.")
+                .font(.zoomed(.body).weight(.medium))
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                Text(card.title)
-                    .font(.zoomed(.body).weight(.semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "arrow.right")
-                    .font(.zoomed(.caption).weight(.semibold))
-                Text(card.brief ?? card.turn.reason ?? card.turn.label)
-                    .font(.zoomed(.subheadline).weight(.medium))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(Color.boardOrange)
-            if let plan = card.plan, plan.awaiting {
-                PlanNote(card: card, plan: plan)
-            }
-            if let finish = card.finish, finish.awaiting {
-                DeliveryNote(card: card, finish: finish)
-            }
-            if !card.prs.isEmpty {
-                VStack(alignment: .leading, spacing: 3) { PRLines(prs: card.prs) }
-                    .font(.zoomed(.subheadline))
-            }
-            if card.running != nil || !card.steps.isEmpty || card.session != nil {
-                Group {
-                    // Nothing to click through: it asked you something, which you answer in its session.
-                    if card.running == nil, card.steps.isEmpty, let open = card.session?.open {
-                        StepButton(step: open, target: .task(card.id))
-                    } else {
-                        HStack(spacing: 6) {
-                            TaskStepSlot(card: card)
-                            if let session = card.session {
-                                SecondaryStepButton(step: session.open, target: .task(card.id))
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 2)
-            }
         }
-        .padding(14 * space)
-        .background(ThemeStore.shared.current.cardBackground, in: .rect(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.boardOrange.opacity(0.55), lineWidth: 1.5)
-        }
-        .contentShape(.rect(cornerRadius: 12))
-        .onTapGesture { showingDetails = true }
-        .popover(isPresented: $showingDetails, arrowEdge: .trailing) { TaskDetailsPopover(card: card, isPresented: $showingDetails) }
-        .contextMenu { TaskMenuItems(card: card) }
-        .help("Show \(card.ref)'s details and history")
+        .padding(.vertical, 6 * space)
     }
 }
 
-/// A workstream on a line: its name, a dot per open task in its turn's color, and what relay says of
-/// it; then its own tasks a row each, then each of its parts, unless you folded it.
+/// Quiet Apple Reminders-style "+ New Task" affordance at the bottom of the open list.
+private struct NewTaskRow: View {
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        Button(action: action) {
+            HStack(spacing: 6 * zoom) {
+                Image(systemName: "plus")
+                    .font(.zoomed(size: 11, weight: .semibold))
+                    .frame(width: 14 * zoom, alignment: .center)
+                Text("New Task")
+                    .font(.zoomed(.callout).weight(.medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            .padding(.horizontal, 8 * space)
+            .padding(.vertical, 6 * space)
+            .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, -8 * space)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help("New task (⌘N)")
+    }
+}
+
+/// A project group: collapsible heading with optional needs-you / to-bump hint, then its tasks and
+/// any sub-projects laid out cleanly without nested card chrome.
 private struct WorkstreamBlock: View {
     let workstream: Workstream
-    /// Every task card, by id.
     let cards: [Int: TaskCard]
 
     @AppStorage private var folded: Bool
@@ -313,70 +304,77 @@ private struct WorkstreamBlock: View {
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        // Chevron column + gap equals the leading indent so title, summary, and tasks share one left rail.
         let contentIndent = 20 * zoom
         let own = workstream.taskIds.compactMap { cards[$0] }
-        let parts = workstream.parts.map { part in (part, part.taskIds.compactMap { cards[$0] }) }
-        VStack(alignment: .leading, spacing: 8 * space) {
-            Button {
-                withAnimation(.snappy(duration: 0.25)) { folded.toggle() }
-            } label: {
-                VStack(alignment: .leading, spacing: 3 * space) {
-                    HStack(alignment: .center, spacing: 6 * zoom) {
+        let parts = workstream.parts.compactMap { part -> (WorkstreamPart, [TaskCard])? in
+            let partCards = part.taskIds.compactMap { cards[$0] }
+            return partCards.isEmpty ? nil : (part, partCards)
+        }
+        let allCards = own + parts.flatMap(\.1)
+        let totalCount = allCards.count
+        let needsYou = allCards.count { $0.turn.needsYou }
+        let toBump = allCards.count { $0.turn.needsBump }
+
+        if totalCount > 0 {
+            VStack(alignment: .leading, spacing: 4 * space) {
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) { folded.toggle() }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6 * zoom) {
                         Image(systemName: "chevron.right")
                             .font(.zoomed(size: 9, weight: .bold))
                             .foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(folded ? 0 : 90))
                             .frame(width: 14 * zoom, alignment: .center)
                         Text(workstream.name)
-                            .font(.zoomed(.body).weight(.semibold))
-                        TurnDots(cards: own + parts.flatMap(\.1))
-                        Spacer(minLength: 8)
-                        if workstream.needsYou > 0 {
-                            Text("\(workstream.needsYou) need\(workstream.needsYou == 1 ? "s" : "") you")
-                                .font(.zoomed(.caption).weight(.semibold))
-                                .foregroundStyle(Color.boardOrange)
-                        }
-                        if let toBump = workstream.toBump, toBump > 0 {
-                            Text("\(toBump) to bump")
-                                .font(.zoomed(.caption).weight(.semibold))
-                                .foregroundStyle(Color.boardAmber)
-                        }
-                        if workstream.shipped > 0 {
-                            Text("\(workstream.shipped) shipped this week")
-                                .font(.zoomed(.caption))
+                            .font(.zoomed(.title3).weight(.semibold))
+                        if folded {
+                            Text("\(totalCount)")
+                                .font(.zoomed(.caption).weight(.medium))
+                                .monospacedDigit()
                                 .foregroundStyle(.tertiary)
                         }
+                        Spacer(minLength: 8)
+                        if needsYou > 0 {
+                            Text("\(needsYou) need\(needsYou == 1 ? "s" : "") you")
+                                .font(.zoomed(.caption).weight(.medium))
+                                .foregroundStyle(Color.boardOrange)
+                        }
+                        if toBump > 0 {
+                            Text("\(toBump) to bump")
+                                .font(.zoomed(.caption).weight(.medium))
+                                .foregroundStyle(Color.boardAmber)
+                        }
                     }
-                    if let summary = workstream.summary {
-                        Text(summary)
-                            .font(.zoomed(.subheadline))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, contentIndent)
-                    }
+                    .contentShape(.rect)
                 }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .help(folded ? "Show its tasks" : "Fold its tasks away")
-            if !folded && (!own.isEmpty || !parts.isEmpty) {
-                VStack(alignment: .leading, spacing: 10 * space) {
-                    if !own.isEmpty {
-                        RowList { ForEach(own) { OverviewRow(card: $0, detail: nil) } }
+                .buttonStyle(.plain)
+                .help(folded ? "Show tasks" : "Hide tasks")
+
+                if !folded {
+                    Divider()
+                        .opacity(0.55)
+                        .padding(.leading, contentIndent)
+
+                    VStack(alignment: .leading, spacing: 10 * space) {
+                        if !own.isEmpty {
+                            TaskRowList {
+                                ForEach(own) { OverviewRow(card: $0) }
+                            }
+                        }
+                        ForEach(parts, id: \.0.id) { part, partCards in
+                            WorkstreamPartBlock(part: part, cards: partCards)
+                        }
                     }
-                    ForEach(parts, id: \.0.id) { part, partCards in
-                        WorkstreamPartBlock(part: part, cards: partCards)
-                    }
+                    .padding(.leading, contentIndent)
+                    .padding(.top, 2 * space)
                 }
-                .padding(.leading, contentIndent)
             }
         }
     }
 }
 
-/// A part of a workstream, set in under it: its name and a dot per open task, then its tasks a row each.
+/// A sub-project under a project: quiet label, then its tasks.
 private struct WorkstreamPartBlock: View {
     let part: WorkstreamPart
     let cards: [TaskCard]
@@ -384,124 +382,113 @@ private struct WorkstreamPartBlock: View {
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        let rowIndent = 16 * zoom
-        VStack(alignment: .leading, spacing: 6 * space) {
-            HStack(alignment: .center, spacing: 4 * zoom) {
-                Image(systemName: "arrow.turn.down.right")
-                    .font(.zoomed(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 12 * zoom, alignment: .center)
-                Text(part.name)
-                    .font(.zoomed(.subheadline).weight(.semibold))
-                    .foregroundStyle(.secondary)
-                TurnDots(cards: cards)
+        VStack(alignment: .leading, spacing: 4 * space) {
+            Text(part.name)
+                .font(.zoomed(.subheadline).weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 4 * space)
+            TaskRowList {
+                ForEach(cards) { OverviewRow(card: $0) }
             }
-            RowList { ForEach(cards) { OverviewRow(card: $0, detail: nil) } }
-                .padding(.leading, rowIndent)
-        }
-        .padding(.top, 2 * space)
-    }
-}
-
-/// A dot per task in its turn's color.
-private struct TurnDots: View {
-    let cards: [TaskCard]
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(cards) { card in
-                Circle().fill(card.turn.tint).frame(width: 7 * Zoom.shared.scale).help("\(card.ref): \(card.turn.label)")
-            }
+            .padding(.leading, 10 * zoom)
         }
     }
 }
 
-/// A task on one line: whose move it is, its title, where it stands in a few words, and its step
-/// forward when it has one. Clicking it jumps straight into its terminal session (or shows details
-/// if it has no session yet); the quiet info button opens its full details.
-private struct OverviewRow: View {
-    let card: TaskCard
-    /// Said before where it stands, like what changed since you last looked.
-    var detail: String? = nil
-    /// Secondary context shown after where it stands, like why it's up next.
-    var meta: String? = nil
-    @Environment(BoardModel.self) private var model
-    @Environment(\.changedTaskIds) private var changedTaskIds
-    @State private var hovering = false
-    @State private var showingDetails = false
-    @State private var showingPlan = false
+/// Flat list of rows with subtle inset hairline dividers aligned to the title text, like Apple Reminders.
+struct TaskRowList<Rows: View>: View {
+    var dividerLeading: CGFloat? = nil
+    @ViewBuilder let rows: Rows
+
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        let changed = changedTaskIds.contains(card.id)
+        let inset = dividerLeading ?? (18 * zoom + 10 * space)
+        VStack(spacing: 0) {
+            Group(subviews: rows) { subviews in
+                ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
+                    if index > 0 {
+                        Divider()
+                            .opacity(0.45)
+                            .padding(.leading, inset)
+                    }
+                    subview
+                }
+            }
+        }
+    }
+}
+
+/// A task row: status icon on the left, title and quiet brief status in the middle, and any direct
+/// action button on the right; info and "…" controls fade in on hover. Clicking the row jumps
+/// straight into its session (or shows details if it has no session yet).
+private struct OverviewRow: View {
+    let card: TaskCard
+    /// Optional project path shown ahead of the status when viewing a flat filtered list.
+    var context: String? = nil
+
+    @Environment(BoardModel.self) private var model
+    @State private var hovering = false
+    @State private var showingDetails = false
+    @State private var showingPlan = false
+    @State private var showingDelivery = false
+
+    var body: some View {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
         let openingSession = card.session.map { model.isSending($0.open, on: .task(card.id)) } ?? false
-        HStack(alignment: .center, spacing: 8 * space) {
+        let showSecondaryControls = hovering || showingDetails
+
+        HStack(alignment: .top, spacing: 10 * space) {
             Image(systemName: card.turn.symbol)
-                .font(.zoomed(.subheadline))
+                .font(.zoomed(.callout))
                 .foregroundStyle(card.turn.tint)
                 .opacity(openingSession ? 0 : 1)
                 .overlay {
                     if openingSession { ProgressView().controlSize(.mini) }
                 }
-                .frame(width: 16 * zoom)
-                // Keep the changed-task dot inside the row's layout bounds so high zoom levels
-                // don't push it past the rounded clip edge, while keeping icons aligned across rows.
-                .padding(.leading, changedTaskIds.isEmpty ? 0 : 7 * zoom)
-                .overlay(alignment: .leading) {
-                    if changed {
-                        Circle().fill(Color.boardBlue).frame(width: 5 * zoom, height: 5 * zoom)
-                    }
-                }
-                .help(changed ? "\(card.turn.hint) · moved since you last looked" : card.turn.hint)
-            Text(card.title)
-                .font(.zoomed(.callout).weight(.medium))
-                .truncationMode(.tail)
-                .layoutPriority(1)
-            Spacer(minLength: 8)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                statusText
+                .frame(width: 18 * zoom, alignment: .center)
+                .padding(.top, 2 * zoom)
+                .help(card.turn.hint)
+
+            VStack(alignment: .leading, spacing: 2 * space) {
+                Text(card.title)
+                    .font(.zoomed(.body).weight(.medium))
+                    .lineLimit(1)
                     .truncationMode(.tail)
-                if let waitAge {
-                    Text("· \(waitAge)")
-                        .monospacedDigit()
-                        .fixedSize()
-                        .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.secondary))
+                if hasSubtitle {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        subtitleText
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if let waitAge {
+                            Text(" · \(waitAge)")
+                                .monospacedDigit()
+                                .fixedSize()
+                                .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.tertiary))
+                        }
+                    }
+                    .font(.zoomed(.subheadline))
                 }
             }
-            .font(.zoomed(.caption))
-            .frame(maxWidth: 380 * zoom, alignment: .trailing)
-            if let running = card.running {
-                Text(running).font(.zoomed(.caption)).foregroundStyle(Color.boardPurple).fixedSize()
-            } else if let step = card.steps.first {
-                let sending = model.isSending(step, on: .task(card.id))
-                if step.action == "approve-plan", let plan = card.plan {
-                    Button { showingPlan = true } label: {
-                        if sending { ProgressView().controlSize(.mini) } else { Text("Review Plan") }
-                    }
-                    .controlSize(.small)
-                    .disabled(sending)
-                    .help("Read the plan before approving it")
-                    .popover(isPresented: $showingPlan, arrowEdge: .trailing) {
-                        NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showingPlan)
-                    }
-                } else {
-                    Button { model.request(step, on: .task(card.id)) } label: {
-                        if sending { ProgressView().controlSize(.mini) } else { Text(step.label) }
-                    }
-                    .controlSize(.small)
-                    .disabled(sending)
-                    .help(step.hint)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(alignment: .center, spacing: 6 * space) {
+                actionSlot
+                HStack(spacing: 2) {
+                    DetailsButton(card: card, rowHovering: hovering, showingDetails: $showingDetails)
+                    CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
                 }
+                .padding(.trailing, 4 * zoom)
+                .opacity(showSecondaryControls ? 1 : 0)
+                .animation(.easeOut(duration: 0.12), value: showSecondaryControls)
             }
-            HStack(spacing: 2) {
-                DetailsButton(card: card, rowHovering: hovering, showingDetails: $showingDetails)
-                CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
-            }
+            .padding(.top, 1 * zoom)
         }
-        .lineLimit(1)
-        .padding(.horizontal, 12 * space)
+        .padding(.horizontal, 8 * space)
         .padding(.vertical, 8 * space)
-        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear)
+        .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, -8 * space)
         .contentShape(.rect)
         .onTapGesture {
             if let session = card.session {
@@ -515,23 +502,83 @@ private struct OverviewRow: View {
         .pointerStyle(card.session != nil ? .link : nil)
     }
 
-    private var statusText: Text {
-        let primary = [detail, card.brief ?? card.turn.reason].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
-        let primaryStyle: AnyShapeStyle = card.turn.needsYou ? AnyShapeStyle(Color.boardOrange) : card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.secondary)
-        let primaryPart = Text(primary).foregroundStyle(primaryStyle)
-        guard let meta, !meta.isEmpty else { return primaryPart }
-        let metaPart = Text(primary.isEmpty ? meta : " · \(meta)").foregroundStyle(.secondary)
-        return primary.isEmpty ? metaPart : Text("\(primaryPart)\(metaPart)")
+    @ViewBuilder private var actionSlot: some View {
+        if let running = card.running {
+            Text(running)
+                .font(.zoomed(.caption))
+                .foregroundStyle(Color.boardPurple)
+                .fixedSize()
+        } else if let step = card.steps.first {
+            let sending = model.isSending(step, on: .task(card.id))
+            if step.action == "approve-plan", let plan = card.plan {
+                Button { showingPlan = true } label: {
+                    if sending { ProgressView().controlSize(.mini) } else { Text("Review Plan") }
+                }
+                .controlSize(.small)
+                .disabled(sending)
+                .help("Read the plan before approving it")
+                .popover(isPresented: $showingPlan, arrowEdge: .trailing) {
+                    NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showingPlan)
+                }
+            } else if step.action == "ship", let finish = card.finish, finish.awaiting {
+                Button { showingDelivery = true } label: {
+                    if sending { ProgressView().controlSize(.mini) } else { Text("Review") }
+                }
+                .controlSize(.small)
+                .disabled(sending)
+                .help("Read what the agent delivered before shipping")
+                .popover(isPresented: $showingDelivery, arrowEdge: .trailing) {
+                    NotePopover(
+                        note: Note(
+                            symbol: "gift",
+                            title: "Delivered",
+                            text: finish.text ?? "The agent didn't say what it did.",
+                            at: finish.at,
+                            steps: ["ship", "send-back"]
+                        ),
+                        card: card,
+                        isPresented: $showingDelivery
+                    )
+                }
+            } else {
+                Button { model.request(step, on: .task(card.id)) } label: {
+                    if sending { ProgressView().controlSize(.mini) } else { Text(step.label) }
+                }
+                .controlSize(.small)
+                .disabled(sending)
+                .help(step.hint)
+            }
+        }
     }
 
-    /// How long a waiting task has been waiting, so rows show at a glance whether a wait is fresh or stale.
+    private var primaryStatus: String {
+        (card.brief ?? card.turn.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasSubtitle: Bool {
+        !(context?.isEmpty ?? true) || !primaryStatus.isEmpty || waitAge != nil
+    }
+
+    private var subtitleText: Text {
+        let statusStyle: AnyShapeStyle = card.turn.needsYou
+            ? AnyShapeStyle(Color.boardOrange)
+            : card.turn.needsBump
+                ? AnyShapeStyle(Color.boardAmber)
+                : AnyShapeStyle(.secondary)
+        let statusPart = Text(primaryStatus).foregroundStyle(statusStyle)
+        guard let context, !context.isEmpty else { return statusPart }
+        let contextPart = Text(context).foregroundStyle(.secondary)
+        if primaryStatus.isEmpty { return contextPart }
+        return Text("\(contextPart)\(Text(" · ").foregroundStyle(.tertiary))\(statusPart)")
+    }
+
     private var waitAge: String? {
         guard card.turn.isWaiting, let since = card.turn.since, since != "just now" else { return nil }
         return since
     }
 }
 
-/// Recently shipped tasks, folded away at the bottom until you want history or to reopen one.
+/// Recently shipped tasks, folded quietly at the bottom until you want history or to reopen one.
 private struct ShippedSection: View {
     let cards: [TaskCard]
 
@@ -540,31 +587,36 @@ private struct ShippedSection: View {
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        VStack(alignment: .leading, spacing: 10 * space) {
+        let contentIndent = 20 * zoom
+        VStack(alignment: .leading, spacing: 6 * space) {
             Button {
-                withAnimation(.snappy(duration: 0.25)) { folded.toggle() }
+                withAnimation(.snappy(duration: 0.22)) { folded.toggle() }
             } label: {
-                HStack(alignment: .center, spacing: 8 * zoom) {
-                    OverviewHeader(title: "Shipped", symbol: "checkmark.seal.fill", tint: .boardGreen)
+                HStack(alignment: .firstTextBaseline, spacing: 6 * zoom) {
+                    Image(systemName: "chevron.right")
+                        .font(.zoomed(size: 9, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(folded ? 0 : 90))
+                        .frame(width: 14 * zoom, alignment: .center)
+                    Text("Shipped")
+                        .font(.zoomed(.subheadline).weight(.semibold))
+                        .foregroundStyle(.secondary)
                     Text("\(cards.count)")
                         .font(.zoomed(.caption).weight(.medium))
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7 * space)
-                        .padding(.vertical, 2 * space)
-                        .background(ThemeStore.shared.current.chipBackground, in: .capsule)
-                    Image(systemName: "chevron.right")
-                        .font(.zoomed(size: 10, weight: .semibold))
                         .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(folded ? 0 : 90))
                     Spacer(minLength: 8)
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .help(folded ? "Show recently shipped tasks" : "Hide shipped tasks")
+
             if !folded {
-                RowList { ForEach(cards) { DoneRow(card: $0) } }
+                TaskRowList(dividerLeading: 16 * zoom + 10 * space) {
+                    ForEach(cards) { DoneRow(card: $0) }
+                }
+                .padding(.leading, contentIndent)
             }
         }
     }
