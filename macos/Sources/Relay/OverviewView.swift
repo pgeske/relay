@@ -409,8 +409,9 @@ struct TaskRowList<Rows: View>: View {
         let inset = dividerLeading ?? (18 * zoom + 10 * space)
         VStack(spacing: 0) {
             Group(subviews: rows) { subviews in
-                ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
-                    if index > 0 {
+                let firstId = subviews.first?.id
+                ForEach(subviews) { subview in
+                    if subview.id != firstId {
                         Divider()
                             .opacity(0.45)
                             .padding(.leading, inset)
