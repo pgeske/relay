@@ -160,25 +160,39 @@ struct NotePopover: View {
                 .frame(maxHeight: 420)
                 .scrollBounceBehavior(.basedOnSize)
             if !steps.isEmpty || card.session != nil {
-                HStack {
+                Divider()
+                HStack(spacing: 8) {
                     if let session = card.session {
-                        Button {
+                        SecondaryActionButton(
+                            title: session.open.label,
+                            symbol: "terminal",
+                            help: session.open.hint
+                        ) {
                             isPresented = false
                             model.request(session.open, on: .task(card.id))
-                        } label: {
-                            Label(session.open.label, systemImage: "terminal")
                         }
-                        .help(session.open.hint)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     // The first step is the way forward; the rest come before it, as macOS lays out buttons.
                     ForEach(steps.dropFirst().reversed(), id: \.self) { step in
-                        Button(step.label) { run(step) }
+                        SecondaryActionButton(
+                            title: step.label,
+                            symbol: step.symbol,
+                            help: step.hint
+                        ) {
+                            run(step)
+                        }
                     }
                     if let primary = steps.first {
-                        Button(primary.label) { run(primary) }
-                            .buttonStyle(StartButtonStyle())
-                            .keyboardShortcut(.defaultAction)
+                        Button { run(primary) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: primary.symbol)
+                                Text(primary.label)
+                            }
+                        }
+                        .buttonStyle(StepButtonStyle(tint: primary.tint, fullWidth: false))
+                        .keyboardShortcut(.defaultAction)
+                        .help(primary.hint)
                     }
                 }
             }

@@ -683,17 +683,19 @@ private struct SecondaryStepButtonBody: View {
 /// A card's step: a soft wash of the step's color with its label in that color, like the card's
 /// status chips and the running request, so it reads as the way forward without outweighing the card.
 /// It deepens under the pointer and gives a little when pressed.
-private struct StepButtonStyle: ButtonStyle {
+struct StepButtonStyle: ButtonStyle {
     let tint: Color
+    var fullWidth = true
 
     func makeBody(configuration: Configuration) -> some View {
-        StepButtonBody(configuration: configuration, tint: tint)
+        StepButtonBody(configuration: configuration, tint: tint, fullWidth: fullWidth)
     }
 }
 
 private struct StepButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let tint: Color
+    let fullWidth: Bool
 
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
@@ -705,8 +707,10 @@ private struct StepButtonBody: View {
         configuration.label
             .font(StepMetrics.font)
             .lineLimit(1)
+            .fixedSize(horizontal: !fullWidth, vertical: false)
+            .padding(.horizontal, 12)
             .foregroundStyle(tint.opacity(isEnabled ? 1 : 0.6))
-            .frame(maxWidth: .infinity, minHeight: StepMetrics.height)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: StepMetrics.height)
             .background(shape.fill(tint.opacity(wash)))
             .overlay(shape.strokeBorder(tint.opacity(hovering && isEnabled ? 0.45 : 0.25), lineWidth: 1))
             .contentShape(shape)
