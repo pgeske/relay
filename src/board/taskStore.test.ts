@@ -22,6 +22,7 @@ import {
   taskEvents,
   taskPrs,
   taskRelations,
+  updateTask,
   waitKinds,
   type NewTask,
 } from "./taskStore.ts";
@@ -219,5 +220,66 @@ test("dependencies are satisfied by shipping, not delivery, and follow a reopene
   expect(shipped()).toBe(true);
   reportTask(db, b, { blocked: null, stage: "doing", at: base.at });
   expect(shipped()).toBe(false);
+  db.close();
+});
+
+test("updateTask edits context, model, thinking level, approvePlan, and locks title only when renamed", () => {
+  const db = openBoardStore(":memory:");
+  const created = createTask(db, {
+    ...base,
+    stage: "idea",
+    details: "Initial note",
+    model: "anthropic/claude-opus-4-6",
+    thinkingLevel: "high",
+    approvePlan: true,
+  });
+
+  // Editing context and model without changing title leaves titleLocked false.
+  const edited = updateTask(db, created.id, {
+    details: "Initial note\n\nExtra context before start",
+    model: null,
+    thinkingLevel: "medium",
+    approvePlan: false,
+    at: "2026-11-04T10:30:00Z",
+  });
+  expect(edited).toMatchObject({
+    title: base.title,
+    titleLocked: false,
+    details: "Initial note\n\nExtra context before start",
+    model: null,
+    thinkingLevel: "medium",
+    approvePlan: false,
+    updatedAt: "2026-11-04T10:30:00Z",
+  });
+  expect(taskEvents(db).get(created.id)?.[0]).toMatchObject({
+    kind: "updated",
+    text: "Updated context, model, plan approval",
+  });
+
+  // Explicit title change locks the title and records a retitled event.
+  const renamed = updateTask(db, created.id, {
+    title: "Roll out cache to EU",
+    at: "2026-11-04T10:40:00Z",
+  });
+  expect(renamed).toMatchObject({
+    title: "Roll out cache to EU",
+    titleLocked: true,
+    details: "Initial note\n\nExtra context before start",
+    thinkingLevel: "medium",
+  });
+  expect(taskEvents(db).get(created.id)?.[0]).toMatchObject({
+    kind: "retitled",
+    text: "Roll out cache to EU",
+  });
+
+  // No-op patch leaves updatedAt and events untouched.
+  const eventCount = taskEvents(db).get(created.id)?.length;
+  const noop = updateTask(db, created.id, {
+    title: "Roll out cache to EU",
+    thinkingLevel: "medium",
+    at: "2026-11-04T10:50:00Z",
+  });
+  expect(noop.updatedAt).toBe("2026-11-04T10:40:00Z");
+  expect(taskEvents(db).get(created.id)?.length).toBe(eventCount);
   db.close();
 });
