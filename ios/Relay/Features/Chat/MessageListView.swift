@@ -122,7 +122,7 @@ struct MessageListView: View {
                 .foregroundStyle(theme.primaryText)
                 .background(theme.elevatedSurface, in: Circle())
                 .overlay(Circle().stroke(theme.separator))
-                .shadow(color: theme.palette.crust.opacity(0.25), radius: 6, y: 2)
+                .shadow(color: theme.shadowColor, radius: 6, y: 2)
         }
         .buttonStyle(.plain)
         .padding(.trailing, 14)

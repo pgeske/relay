@@ -17,10 +17,14 @@ struct Host: Codable, Identifiable, Hashable, Sendable {
     /// Parses a user- or link-supplied base URL; only http(s) URLs with a host qualify.
     static func baseURL(from string: String) -> URL? {
         let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              url.host?.isEmpty == false
-        else { return nil }
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
         return url
     }
 
@@ -29,65 +33,84 @@ struct Host: Codable, Identifiable, Hashable, Sendable {
         url.host ?? "Mac"
     }
 
+    /// Short address for display in the host switcher (e.g. "work-mac.ts.net" or "100.82.14.9").
+    var displayAddress: String {
+        if let port = baseURL.port, port != 7878, port != 80, port != 443 {
+            return "\(baseURL.host ?? baseURL.absoluteString):\(port)"
+        }
+        return baseURL.host ?? baseURL.absoluteString
+    }
+
+    /// Up to 2 uppercase initials for the Twitter-style host avatar badge.
+    var initials: String {
+        let words = name
+            .split { !$0.isLetter && !$0.isNumber }
+            .filter { !$0.isEmpty }
+        if words.count >= 2 {
+            return String(words[0].prefix(1) + words[1].prefix(1)).uppercased()
+        }
+        if let first = words.first {
+            return String(first.prefix(2)).uppercased()
+        }
+        return "R"
+    }
+
+    /// Stable hue index (0...7) derived from the host's UUID so each host keeps a consistent badge color.
+    var hueIndex: Int {
+        let bytes = id.uuid
+        let sum = Int(bytes.0) + Int(bytes.1) + Int(bytes.14) + Int(bytes.15)
+        return sum % 8
+    }
+
     /// Whether two base URLs point at the same server, ignoring a trailing slash.
     func hasSameBaseURL(as url: URL) -> Bool {
         Self.normalized(baseURL) == Self.normalized(url)
     }
 
     private static func normalized(_ url: URL) -> String {
-        var string = url.absoluteString.lowercased()
+        var string = url.absoluteString
         while string.hasSuffix("/") {
             string.removeLast()
         }
-        return string
+        return string.lowercased()
     }
-}
-
-/// Identifies a session across hosts; tmux pane ids are only unique per host.
-struct SessionKey: Codable, Hashable, Sendable {
-    let hostID: UUID
-    let sessionID: String
 }
 
 /// Values persisted in UserDefaults.
 enum AppConfig {
     private enum Keys {
         static let hosts = "omp.hosts"
-        static let lastSession = "omp.lastSession"
+        static let activeHostID = "relay.activeHostID"
         static let voiceModelUnlocked = "omp.voiceModelUnlocked"
-
-        // Single-server settings from before multiple hosts; migrated once.
+        static let lastTaskModel = "relay.lastTaskModel"
+        static let lastTaskThinking = "relay.lastTaskThinking"
+        static let approvePlanDefault = "relay.approvePlanDefault"
+        // Pre-multi-host keys, migrated on first read.
         static let legacyServerURL = "omp.serverURL"
         static let legacyToken = "omp.token"
-        static let legacyLastSession = "omp.lastSessionID"
     }
 
     static var hosts: [Host] {
         get {
-            let defaults = UserDefaults.standard
-            if let data = defaults.data(forKey: Keys.hosts) {
-                return (try? JSONDecoder().decode([Host].self, from: data)) ?? []
+            if let data = UserDefaults.standard.data(forKey: Keys.hosts),
+               let decoded = try? JSONDecoder().decode([Host].self, from: data) {
+                return decoded
             }
             return migrateLegacyServer()
         }
         set {
-            if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: Keys.hosts)
-            }
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            UserDefaults.standard.set(data, forKey: Keys.hosts)
         }
     }
 
-    static var lastSession: SessionKey? {
+    static var activeHostID: UUID? {
         get {
-            UserDefaults.standard.data(forKey: Keys.lastSession)
-                .flatMap { try? JSONDecoder().decode(SessionKey.self, from: $0) }
+            guard let raw = UserDefaults.standard.string(forKey: Keys.activeHostID) else { return nil }
+            return UUID(uuidString: raw)
         }
         set {
-            if let newValue, let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: Keys.lastSession)
-            } else {
-                UserDefaults.standard.removeObject(forKey: Keys.lastSession)
-            }
+            UserDefaults.standard.set(newValue?.uuidString, forKey: Keys.activeHostID)
         }
     }
 
@@ -97,26 +120,38 @@ enum AppConfig {
         set { UserDefaults.standard.set(newValue, forKey: Keys.voiceModelUnlocked) }
     }
 
-    /// Turns the old single-server URL and token into the first host, then drops the old keys.
+    static var lastTaskModel: String? {
+        get { UserDefaults.standard.string(forKey: Keys.lastTaskModel) }
+        set { UserDefaults.standard.set(newValue, forKey: Keys.lastTaskModel) }
+    }
+
+    static var lastTaskThinking: String? {
+        get { UserDefaults.standard.string(forKey: Keys.lastTaskThinking) }
+        set { UserDefaults.standard.set(newValue, forKey: Keys.lastTaskThinking) }
+    }
+
+    static var approvePlanDefault: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Keys.approvePlanDefault) == nil { return true }
+            return UserDefaults.standard.bool(forKey: Keys.approvePlanDefault)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Keys.approvePlanDefault) }
+    }
+
     private static func migrateLegacyServer() -> [Host] {
         let defaults = UserDefaults.standard
-        let token = (defaults.string(forKey: Keys.legacyToken) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        var migrated: [Host] = []
-        if let url = Host.baseURL(from: defaults.string(forKey: Keys.legacyServerURL) ?? ""),
-           !token.isEmpty {
-            let host = Host(name: Host.defaultName(for: url), baseURL: url, token: token)
-            migrated = [host]
-            if let sessionID = defaults.string(forKey: Keys.legacyLastSession) {
-                lastSession = SessionKey(hostID: host.id, sessionID: sessionID)
-            }
+        guard let rawURL = defaults.string(forKey: Keys.legacyServerURL),
+              let url = Host.baseURL(from: rawURL),
+              let token = defaults.string(forKey: Keys.legacyToken)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return []
         }
 
-        hosts = migrated
+        let host = Host(name: Host.defaultName(for: url), baseURL: url, token: token)
+        hosts = [host]
+        activeHostID = host.id
         defaults.removeObject(forKey: Keys.legacyServerURL)
         defaults.removeObject(forKey: Keys.legacyToken)
-        defaults.removeObject(forKey: Keys.legacyLastSession)
-        return migrated
+        return [host]
     }
 }

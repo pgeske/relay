@@ -3,247 +3,316 @@ import SwiftUI
 struct SettingsView: View {
     let model: AppModel
 
+    @AppStorage(ThemePreference.storageKey) private var themeID = RelayThemeID.default.rawValue
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
-    @AppStorage(ThemePreference.storageKey) private var themeID = CatppuccinFlavor.default.rawValue
+    @State private var editingHost: Host?
+    @State private var isAddingHost = false
+
+    private var currentTheme: RelayThemeID {
+        RelayThemeID.resolve(themeID)
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    ForEach(model.hosts) { host in
-                        NavigationLink {
-                            HostEditor(model: model, host: host)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(host.name)
-                                    .foregroundStyle(theme.primaryText)
-                                Text(host.baseURL.absoluteString)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(theme.secondaryText)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .listRowBackground(theme.elevatedSurface)
-                    }
-                    .onDelete { offsets in
-                        offsets.map { model.hosts[$0] }.forEach(model.delete)
-                    }
-
-                    NavigationLink {
-                        HostEditor(model: model, host: nil)
-                    } label: {
-                        Label("Add host", systemImage: "plus")
-                            .foregroundStyle(theme.accent)
-                    }
-                    .listRowBackground(theme.elevatedSurface)
-                } header: {
-                    Text("Hosts")
-                        .foregroundStyle(theme.secondaryText)
-                } footer: {
-                    Text("To pair a computer, run `relay pair` on it and scan the QR code with the Camera app.")
-                        .foregroundStyle(theme.secondaryText)
-                }
-
-                Section {
-                    Picker("Theme", selection: $themeID) {
-                        ForEach(CatppuccinFlavor.allCases) { flavor in
-                            Text(flavor.title).tag(flavor.rawValue)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .foregroundStyle(theme.primaryText)
-                    .listRowBackground(theme.elevatedSurface)
-
-                    HStack(spacing: 6) {
-                        ForEach(CatppuccinFlavor.allCases) { flavor in
-                            Circle()
-                                .fill(flavor.palette.mauve)
-                                .frame(width: 12, height: 12)
-                                .overlay {
-                                    Circle()
-                                        .strokeBorder(
-                                            flavor.rawValue == themeID ? theme.primaryText : .clear,
-                                            lineWidth: 1.5
-                                        )
-                                }
-                                .accessibilityHidden(true)
-                        }
-                        Spacer(minLength: 0)
-                        Text(theme.flavor.title)
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryText)
-                    }
-                    .listRowBackground(theme.elevatedSurface)
-                } header: {
-                    Text("Appearance")
-                        .foregroundStyle(theme.secondaryText)
-                }
+            List {
+                hostsSection
+                appearanceSection
+                aboutSection
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(theme.background)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.secondaryBackground, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
+            .sheet(item: $editingHost) { host in
+                HostEditorSheet(model: model, existing: host)
+                    .appTheme(theme)
+            }
+            .sheet(isPresented: $isAddingHost) {
+                HostEditorSheet(model: model, existing: nil)
+                    .appTheme(theme)
+            }
+        }
+    }
+
+    // MARK: - Hosts
+
+    private var hostsSection: some View {
+        Section {
+            ForEach(model.hosts) { host in
+                let isActive = host.id == model.activeHost?.id
+                Button {
+                    editingHost = host
+                } label: {
+                    HStack(spacing: 12) {
+                        HostAvatar(host: host, size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(host.name)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(theme.primaryText)
+                                if isActive {
+                                    Text("Active")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.accent)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(theme.accent.opacity(0.15), in: Capsule())
+                                }
+                            }
+                            Text(host.displayAddress)
+                                .font(.caption)
+                                .foregroundStyle(theme.secondaryText)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.bold())
+                            .foregroundStyle(theme.tertiaryText)
+                    }
+                }
+                .listRowBackground(theme.elevatedSurface)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        model.removeHost(host.id)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                }
+            }
+
+            Button {
+                dismiss()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    model.isShowingQRScanner = true
+                }
+            } label: {
+                Label("Pair via QR Code", systemImage: "qrcode.viewfinder")
+                    .foregroundStyle(theme.accent)
+            }
+            .listRowBackground(theme.elevatedSurface)
+
+            Button {
+                isAddingHost = true
+            } label: {
+                Label("Add Host Manually", systemImage: "plus")
+                    .foregroundStyle(theme.primaryText)
+            }
+            .listRowBackground(theme.elevatedSurface)
+        } header: {
+            Text("Hosts")
+        } footer: {
+            Text("Run `relay pair` on any Mac or Linux machine running `relay server install` to pair it.")
+                .foregroundStyle(theme.secondaryText)
+        }
+    }
+
+    // MARK: - Appearance (matches macOS Relay themes)
+
+    private var appearanceSection: some View {
+        ForEach(ThemeGroup.allCases) { group in
+            Section(group == .system ? "Appearance" : group.title) {
+                ForEach(RelayThemeID.themes(in: group)) { option in
+                    Button {
+                        themeID = option.rawValue
+                    } label: {
+                        HStack(spacing: 12) {
+                            ThemeSwatch(themeID: option)
+                            Text(option.title)
+                                .foregroundStyle(theme.primaryText)
+                            Spacer()
+                            if currentTheme == option {
+                                Image(systemName: "checkmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.accent)
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.elevatedSurface)
+                }
+            }
+        }
+    }
+
+    // MARK: - About
+
+    private var aboutSection: some View {
+        Section("About") {
+            HStack {
+                Text("Relay for iPhone")
+                    .foregroundStyle(theme.primaryText)
+                Spacer()
+                Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                    .foregroundStyle(theme.secondaryText)
+            }
+            .listRowBackground(theme.elevatedSurface)
         }
     }
 }
 
-/// Adds a host (when `host` is nil) or edits an existing one.
-private struct HostEditor: View {
+private struct ThemeSwatch: View {
+    let themeID: RelayThemeID
+
+    var body: some View {
+        if let p = themeID.palette {
+            HStack(spacing: 2) {
+                Circle().fill(Color(hex: p.canvas)).frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(Color(hex: p.border), lineWidth: 1))
+                Circle().fill(Color(hex: p.accent)).frame(width: 10, height: 10)
+                Circle().fill(Color(hex: p.green)).frame(width: 10, height: 10)
+            }
+        } else {
+            Image(systemName: "circle.lefthalf.filled")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: 38, alignment: .leading)
+        }
+    }
+}
+
+/// Add or edit one paired host manually, with live connection test.
+struct HostEditorSheet: View {
     let model: AppModel
-    let host: Host?
+    let existing: Host?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
+
     @State private var name: String
-    @State private var serverURL: String
+    @State private var urlText: String
     @State private var token: String
     @State private var isTesting = false
-    @State private var testResult: String?
-    @State private var testSucceeded = false
-    @State private var isConfirmingDelete = false
+    @State private var testStatus: (ok: Bool, message: String)?
 
-    init(model: AppModel, host: Host?) {
+    init(model: AppModel, existing: Host?) {
         self.model = model
-        self.host = host
-        _name = State(initialValue: host?.name ?? "")
-        _serverURL = State(initialValue: host?.baseURL.absoluteString ?? "")
-        _token = State(initialValue: host?.token ?? "")
+        self.existing = existing
+        _name = State(initialValue: existing?.name ?? "")
+        _urlText = State(initialValue: existing?.baseURL.absoluteString ?? "http://")
+        _token = State(initialValue: existing?.token ?? "")
+    }
+
+    private var parsedURL: URL? {
+        Host.baseURL(from: urlText)
+    }
+
+    private var trimmedToken: String {
+        token.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        parsedURL != nil && !trimmedToken.isEmpty
     }
 
     var body: some View {
-        Form {
-            Section {
-                TextField("Name", text: $name, prompt: Text(namePlaceholder))
-                    .foregroundStyle(theme.primaryText)
-                    .listRowBackground(theme.elevatedSurface)
-
-                TextField("Server URL", text: $serverURL, prompt: Text("http://computer:7878"))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .font(.body.monospaced())
-                    .foregroundStyle(theme.primaryText)
-                    .listRowBackground(theme.elevatedSurface)
-
-                TextField("Token", text: $token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(theme.primaryText)
-                    .listRowBackground(theme.elevatedSurface)
-            } footer: {
-                Text("Easier: run `relay pair` on the computer and scan the QR code with the Camera app. It fills all of this in.")
-                    .foregroundStyle(theme.secondaryText)
-            }
-
-            Section {
-                Button {
-                    Task { await testConnection() }
-                } label: {
-                    HStack {
-                        if isTesting {
-                            ProgressView()
-                                .padding(.trailing, 4)
-                        }
-                        Text(isTesting ? "Testing…" : "Test connection")
-                    }
-                }
-                .disabled(isTesting || draft == nil)
-                .listRowBackground(theme.elevatedSurface)
-
-                if let testResult {
-                    Text(testResult)
-                        .font(.footnote)
-                        .foregroundStyle(testSucceeded ? theme.connected : theme.error)
+        NavigationStack {
+            Form {
+                Section("Host") {
+                    TextField("Name (e.g. Work Mac, Home Lab)", text: $name)
+                        .listRowBackground(theme.elevatedSurface)
+                    TextField("http://100.x.y.z:7878", text: $urlText)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .listRowBackground(theme.elevatedSurface)
+                    SecureField("Bearer token (~/.config/relay/token)", text: $token)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .listRowBackground(theme.elevatedSurface)
                 }
-            }
 
-            if let host {
                 Section {
-                    Button("Delete host", role: .destructive) {
-                        isConfirmingDelete = true
-                    }
-                    .listRowBackground(theme.elevatedSurface)
-                    .confirmationDialog(
-                        "Delete \(host.name)?",
-                        isPresented: $isConfirmingDelete,
-                        titleVisibility: .visible
-                    ) {
-                        Button("Delete host", role: .destructive) {
-                            dismiss()
-                            model.delete(host)
+                    Button {
+                        Task { await testConnection() }
+                    } label: {
+                        HStack {
+                            Text("Test Connection")
+                            Spacer()
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                            }
                         }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("Its sessions keep running on the computer; this phone just stops showing them.")
+                    }
+                    .disabled(!canSave || isTesting)
+                    .listRowBackground(theme.elevatedSurface)
+
+                    if let testStatus {
+                        HStack(spacing: 8) {
+                            Image(systemName: testStatus.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(testStatus.ok ? theme.green : theme.error)
+                            Text(testStatus.message)
+                                .font(.caption)
+                                .foregroundStyle(theme.primaryText)
+                        }
+                        .listRowBackground(theme.elevatedSurface)
+                    }
+                }
+
+                if let existing {
+                    Section {
+                        Button(role: .destructive) {
+                            model.removeHost(existing.id)
+                            dismiss()
+                        } label: {
+                            Text("Remove Host")
+                        }
+                        .listRowBackground(theme.elevatedSurface)
                     }
                 }
             }
-        }
-        .scrollContentBackground(.hidden)
-        .background(theme.background)
-        .navigationTitle(host == nil ? "Add host" : "Edit host")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    if let draft {
-                        model.save(draft)
-                        dismiss()
-                    }
+            .scrollContentBackground(.hidden)
+            .background(theme.background)
+            .navigationTitle(existing == nil ? "Add Host" : "Edit Host")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
                 }
-                .disabled(draft == nil)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        save()
+                    }
+                    .disabled(!canSave)
+                }
             }
         }
     }
 
-    private var namePlaceholder: String {
-        Host.baseURL(from: serverURL).map(Host.defaultName) ?? "Name"
-    }
-
-    /// The host as currently entered, or nil while the URL or token is unusable.
-    private var draft: Host? {
-        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = Host.baseURL(from: serverURL), !trimmedToken.isEmpty else { return nil }
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Host(
-            id: host?.id ?? UUID(),
-            name: trimmedName.isEmpty ? Host.defaultName(for: url) : trimmedName,
-            baseURL: url,
-            token: trimmedToken
-        )
-    }
-
-    /// Checks reachability with the unauthenticated health call, then the token with a real one.
     private func testConnection() async {
-        guard let draft else { return }
+        guard let url = parsedURL else { return }
         isTesting = true
-        testResult = nil
+        testStatus = nil
         defer { isTesting = false }
 
-        let client = APIClient(host: draft)
+        let draft = Host(name: name.isEmpty ? Host.defaultName(for: url) : name, baseURL: url, token: trimmedToken)
+        let api = APIClient(host: draft)
         do {
-            let health = try await client.health()
-            do {
-                _ = try await client.fetchSessions()
-                testSucceeded = true
-                testResult = "Connected to relay \(health.version)."
-            } catch let error as APIError where error.statusCode == 401 || error.statusCode == 403 {
-                testSucceeded = false
-                testResult = "Reached relay \(health.version), but it rejected the token."
-            }
+            let health = try await api.health()
+            _ = try await api.fetchSessions()
+            testStatus = (true, "Connected to relay v\(health.version).")
         } catch {
-            testSucceeded = false
-            testResult = APIError.describe(error)
+            testStatus = (false, APIError.describe(error))
         }
+    }
+
+    private func save() {
+        guard let url = parsedURL else { return }
+        let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostName = finalName.isEmpty ? Host.defaultName(for: url) : finalName
+        if var existing {
+            existing.name = hostName
+            existing.baseURL = url
+            existing.token = trimmedToken
+            model.updateHost(existing)
+        } else {
+            model.addHost(name: hostName, baseURL: url, token: trimmedToken, switchImmediately: true)
+        }
+        dismiss()
     }
 }

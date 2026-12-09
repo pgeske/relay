@@ -147,6 +147,7 @@ export interface TaskPrView {
 export interface TaskSessionView {
   title: string;
   state: "open" | "working" | "closed";
+  paneId: string | null;
   open: TaskActionView;
   /** The task's other sessions, besides this one. */
   others: number;
@@ -223,6 +224,7 @@ export interface TaskCardView {
 
 export interface UntrackedSessionView {
   sessionFile: string;
+  paneId: string;
   title: string;
   /** Its folder, with ~ for your home. */
   folder: string | null;
@@ -675,6 +677,7 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
           title: sessionTitle(primary.title),
           // A session working on another task isn't working on this one.
           state: primary.live ? (primary.live.status === "working" && primary.onTask ? "working" : "open") : "closed",
+          paneId: primary.live?.paneId ?? null,
           open: openAction(primary),
           others: sessions.length - 1,
         }
@@ -831,6 +834,7 @@ export function taskBoardView(inputs: TaskInputs, home: string): TaskBoardView {
     .map(
       (session): UntrackedSessionView => ({
         sessionFile: session.sessionFile,
+        paneId: session.live!.paneId,
         title: sessionTitle(session.title),
         folder: displayFolder(session.cwd, home),
         state: session.live!.status,

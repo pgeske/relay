@@ -36,18 +36,39 @@ const REOPEN_TIMEOUT_MS = 30_000;
 const READY_SETTLE_MS = 800;
 
 /**
- * The board's endpoints type into your sessions, so on top of the phone token they only answer this
- * computer: the request must come from loopback and name localhost, which also stops a page that
- * rebinds its domain to 127.0.0.1 from talking to them.
+ * The board's endpoints type into your sessions, so on top of the bearer token they only answer
+ * private LAN, Tailscale, and loopback addresses, and on loopback they reject DNS-rebound external
+ * Host headers (like a web page rebinding evil.example to 127.0.0.1).
  */
-export function isLocalRequest(req: IncomingMessage): boolean {
+export function isAllowedBoardRequest(req: IncomingMessage): boolean {
   const address = req.socket.remoteAddress ?? "";
-  const loopback = address === "::1" || /^(::ffff:)?127\./.test(address);
-  const host = (req.headers.host ?? "").replace(/:\d+$/, "");
-  return loopback && (host === "localhost" || host === "127.0.0.1" || host === "[::1]");
+  const ip = address.startsWith("::ffff:") ? address.slice(7) : address;
+  const loopback = ip === "::1" || /^127\./.test(ip);
+  if (loopback) {
+    const host = (req.headers.host ?? "").replace(/:\d+$/, "").toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host.endsWith(".local") ||
+      host.endsWith(".ts.net") ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
+    );
+  }
+  return (
+    /^10\./.test(ip) ||
+    /^192\.168\./.test(ip) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) ||
+    /^f[cd][0-9a-f]{2}:/i.test(ip) ||
+    /^fe[89ab][0-9a-f]:/i.test(ip)
+  );
 }
 
-export type BoardActionResult = { status: number; message: string; silent?: boolean; openedSession?: boolean };
+export type BoardActionResult = { status: number; message: string; silent?: boolean; openedSession?: boolean; paneId?: string; task?: number };
 
 export interface ReviewPromptOptions {
   /** True when relay triggered the review proactively rather than a manual click on the board. */
@@ -346,26 +367,31 @@ export interface ShowSessionOptions {
 /** Shows a session in your terminal: switches relay to its tab, or reopens it in a new one. */
 export async function showSession(
   sessionFile: string,
-  live: { windowId: string; sessionName?: string } | null,
+  live: { paneId?: string; windowId: string; sessionName?: string } | null,
   name: string,
   options: ShowSessionOptions = {},
 ): Promise<BoardActionResult> {
   let tmuxSession: string | undefined;
+  let paneId: string | undefined;
   if (live) {
     await (options.selectWindow ?? selectWindow)(live.windowId);
     tmuxSession = live.sessionName;
+    paneId = live.paneId;
   } else {
-    tmuxSession = (await (options.reopen ?? reopen)(sessionFile, true)).sessionName;
+    const reopened = await (options.reopen ?? reopen)(sessionFile, true);
+    tmuxSession = reopened.sessionName;
+    paneId = reopened.paneId;
   }
+  const paneField = paneId ? { paneId } : {};
   const base = live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
-  if (options.focusTerminal === false) return { status: 200, message: base, silent: true, openedSession: true };
+  if (options.focusTerminal === false) return { status: 200, message: base, silent: true, openedSession: true, ...paneField };
   // The tab already switched, so a terminal we can't raise only costs you an app switch.
   const raised = await (options.bringToFront ?? bringRelayTerminalToFront)(tmuxSession).catch((error) => {
     console.error(`relay board: couldn't bring the terminal forward: ${error}`);
     return false;
   });
   const message = raised ? base : `${base} — switch to your terminal; if Relay isn't open there, run \`relay\` to attach`;
-  return { status: 200, message, silent: raised, openedSession: true };
+  return { status: 200, message, silent: raised, openedSession: true, ...paneField };
 }
 
 /**
@@ -418,7 +444,7 @@ export async function runBoardAction(action: string, prRef: string, options: { f
   try {
     if (action === "open") {
       const pane = live.get(owner.sessionFile);
-      return await showSession(owner.sessionFile, pane ? { windowId: pane.windowId, sessionName: pane.sessionName } : null, name, options);
+      return await showSession(owner.sessionFile, pane ? { paneId: pane.paneId, windowId: pane.windowId, sessionName: pane.sessionName } : null, name, options);
     }
     if (action === "refresh") {
       if (card.live?.status === "working") {

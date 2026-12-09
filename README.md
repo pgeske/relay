@@ -1,191 +1,184 @@
 <p align="center">
-  <img src="ios/Relay/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="112" alt="relay">
+  <img src="ios/Relay/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="112" alt="Relay">
 </p>
 
-<h1 align="center">relay</h1>
+<h1 align="center">Relay</h1>
 
 <p align="center">
-  <b>Run a whole crew of coding agents without losing track of any of them.</b>
+  <b>An agent-driven to-do list and PR command center for your coding agents — on Mac, terminal, and iPhone.</b>
 </p>
 
 <p align="center">
-  Terminal tabs for your <a href="https://github.com/can1357/oh-my-pi">omp</a> agents · a Mac board for your tasks and PRs · an iPhone app to check in from anywhere
+  Tasks that agents keep up to date · Pull requests lined up to merge · Native Mac &amp; iPhone apps · Multi-host switching
 </p>
 
 ---
 
-Five agents going at once is easy. Remembering which one is waiting on you is not. relay keeps all of them in one place and tells you, at a glance, **what's moving, what's stuck, and what needs you**.
+Running five coding agents at once is easy. Remembering which one finished, which one is waiting on your answer, and which PR is ready to merge is not.
+
+**Relay** turns your [omp](https://github.com/can1357/oh-my-pi) sessions into a calm, agent-driven task manager across your computer and your phone—always showing **what's moving, what's stuck, and what needs you**.
 
 | | |
 |---|---|
-| 🗂️ **[Tasks](#️-tasks)** | Everything you're getting done, sorted by what it needs from you. Your agents keep it up to date. |
-| 🔀 **[Pull requests](#-pull-requests)** | Every open PR on its way from draft to merged, with one button for its next step. |
-| 🖥️ **[Terminal](#️-terminal)** | One agent per tab. A spinner while it works, a green dot when it finished while you were away. |
-| 📱 **[iPhone](#-iphone)** | Read, reply, dictate, and start agents from your phone, even away from home. |
+| ✅ **[Tasks](#-tasks)** | An agent-driven to-do list grouped automatically into projects. Agents update status, submit plans for approval, and deliver finished work for you to ship. |
+| 🔀 **[Pull requests](#-pull-requests)** | Every open PR lined up from draft to ready-to-merge, with one-tap agent reviews, CI fixes, feedback follow-ups, and Slack approval drafts. |
+| 📱 **[iPhone app](#-iphone-app)** | Full Tasks, PRs, and live agent Chat from anywhere on Tailscale or LAN—with Twitter-style multi-host switching, voice dictation, and live voice calls. |
+| 🖥️ **[Terminal & Mac app](#️-terminal--mac-app)** | Isolated tmux tabs (`relay`) plus a native macOS app (`Relay.app`) with an embedded Ghostty terminal and 14 color themes. |
 
 ```mermaid
 flowchart TB
   you(("🙂 You"))
-  board["🗂️🔀 Relay<br/>tasks + PRs (Mac)"]
-  phone["📱 iPhone app"]
-  tabs["🖥️ Agent tabs<br/>one omp agent each"]
+  mac["💻 Relay Mac App<br/>Tasks · PRs · Embedded Terminal"]
+  phone["📱 Relay iPhone App<br/>Switch between Mac / Home Lab hosts"]
+  server["⚡ relay server<br/>Live SSE board · Session API · Voice"]
+  tabs["🖥️ omp agent tabs<br/>isolated tmux server"]
   gh[("GitHub")]
-  you --> board
+
+  you --> mac
   you --> phone
-  board -- "buttons send work to" --> tabs
-  phone -- "chat with" --> tabs
-  tabs -- "report progress to" --> board
-  board -- "reads PRs from" --> gh
+  mac --> server
+  phone -- "Tailscale / LAN + Bearer token" --> server
+  server <--> tabs
+  server <--> gh
 ```
+
+---
 
 ## 🚀 Quick start
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/pgeske/relay/main/install.sh | sh
-relay                   # open your agents (the first run starts one here)
-relay server install    # start the background server the board and phone talk to
-relay board             # open the Relay app (or prefix B inside relay)
+relay                   # start your agents (creates the relay tmux session)
+relay server install    # run the background server for Mac + iPhone
+relay board             # open Relay.app on macOS (or prefix B inside relay)
+relay pair              # show a QR code to pair your iPhone
 ```
 
-You need [tmux](https://github.com/tmux/tmux) and omp on your `PATH`. relay runs on macOS and Linux; the Relay Mac app needs macOS 26 or newer. The installer puts `relay` in `~/.local/bin` (`RELAY_INSTALL_DIR` changes that) and `Relay.app` in `~/Applications`.
+Requires [tmux](https://github.com/tmux/tmux) and `omp` on your `PATH`. The CLI and server run on macOS and Linux (Apple Silicon / Intel, arm64 / x64). The native Mac app requires macOS 26+.
 
-## 🗂️ Tasks
+---
 
-A **task** is one thing you want done: a fix, a rollout, an investigation, or getting another team to do something. It can take a few sessions and PRs, or none at all.
+## ✅ Tasks
 
-Relay opens on **Tasks**, a lightweight, agent-driven to-do list. Open tasks group themselves automatically under broad projects and sub-projects (like **Search rollout › Indexing**), with projects that need you sorted first and each row showing its status icon, title, short status line, and any one-click action (**Review Plan**, **Review**, **Start**, **Resume**, **Bump**). When anything needs your input or a bump, lightweight filter pills (**All**, **Needs you**, **To bump**) appear at the top—with **Needs you** ordered by what unblocks other tasks, what takes a quick click, and what's waited longest—while unmovable waits (code freezes, scheduled dates, other tasks, CI) sit quietly **On hold**. Recently shipped tasks sit folded under **Shipped** at the bottom. Click any task row to jump straight into its session, hover for its info button (**ⓘ**) or **…** menu to see full details, plan, PRs, dependencies, and history, and expand the strip at the top to track open sessions that aren't linked to a task yet.
+A **task** is one outcome you want done—a feature, bug fix, rollout, investigation, or follow-up—spanning as many agent sessions and pull requests as it takes.
 
-Here's the loop:
+- **Calm, Reminders-style list.** Open tasks automatically group into projects and sub-projects (workstreams), sorted with anything waiting on you at the top. Filter pills (**All**, **Needs you**, **To bump**) appear whenever action is needed.
+- **Agents keep cards current.** Relay reads active and finished sessions with a fast model (`@smol`) so cards never go stale. Agents report directly at key handoffs: starting a task, submitting a plan, waiting on you or others, and delivering finished work.
+- **Plans & Ship It.** Tasks can pause for your **Approve Plan** before execution, and finished work waits in **Ready to ship** until you review what was done and tap **Ship It** (or **Not Yet** to jump straight back into the session).
+- **Dependencies & prioritization.** Link prerequisite tasks (**Waits on** / **Blocks**); tasks that unblock other work automatically surface first in **Needs you**.
+- **Dictate & attach screenshots.** Jot down a task by typing, dictating, or pasting/attaching screenshots—Relay titles it automatically and starts an agent on your chosen model and thinking level.
 
 ```mermaid
 flowchart LR
-  idea["💡 New task<br/>(⌘N)"] --> work["🔎 Agent researches<br/>and plans"]
+  idea["💡 New task"] --> work["🔎 Agent researches<br/>and plans"]
   work --> plan(["✅ You approve<br/>the plan"])
-  plan --> doing["🛠️ Agent does it<br/>and rolls out"]
-  doing --> ship(["🎁 Agent delivers,<br/>you look it over"])
+  plan --> doing["🛠️ Agent executes<br/>and opens PRs"]
+  doing --> ship(["🎁 Ready to ship"])
   ship -- "Not yet" --> doing
   ship -- "Ship it" --> done["🚀 Shipped"]
 ```
 
-- **You never chase an agent.** Relay keeps each card's stage and status current by reading the end of the agent's session with a small, fast model, marked **auto**. The agent itself only speaks up at the moments that matter: when it starts, when it has a plan, when it stops waiting on you or others, and when it's done.
-- **A card looks stale? Refresh it.** **Refresh Status** in any task or PR card's menu asks its idle session to check where things stand (say, whether you sent the Slack draft it wrote) and report; for a session still working, relay reads it right away instead.
-- **Just say what you want.** A new task is what you write, nothing more: relay titles the card for you.
-- **Pick a model in a few keys.** In a new task, ⇧⌘M opens a finder like omp's `/switch`: type `op55` or `gpt 6.2`, Tab through thinking levels, press Return. Models you picked lately come first, and the next new task starts on the last one you picked.
-- **Nothing ships without you.** When an agent finishes a task, its row offers **Review** so you can read what it did and how it checked, then click **Ship It** (or **Not Yet**).
-- **Plans wait for you,** unless you say the task can skip that step.
-- **Park what can wait.** **Mark Blocked** from a task's menu marks it **Blocked** (counted as parked) until you press **Resume** or **Unblock**.
-- **PRs come along.** PRs a task's session opens join the task and wear its color on the PR board.
-- **Tasks group themselves.** You never file a task: relay asks omp's main model which workstream, the broad effort it's part of, each new task belongs in, and splits a workstream into parts once its tasks fall into distinct pieces of work. It keeps the grouping steady and only revisits it when a new task comes in.
+---
 
 ## 🔀 Pull requests
 
-The board's second view lines up your open PRs by how close they are to shipping:
+Open pull requests line up by how close they are to shipping:
 
-| Lane | What it means | Next step |
+| Lane | Meaning | Next step |
 |---|---|---|
-| **Draft** | Still being shaped | — |
-| **Agent review** | Ready, but no reviewer agent has passed it yet | **Review** |
-| **Changes requested** | A reviewer asked for something you haven't answered yet | **Address Feedback** |
-| **Human review** | Waiting on people's approvals | **Ask for Approval**, then **Bump** |
-| **Approved · blocked** | Approved, but CI or GitHub isn't happy yet | Fix what's blocking it |
-| **Ready to merge** | Good to go | **Merge** |
+| **Draft** | Still in progress | — |
+| **Agent review** | Ready, awaiting an automated reviewer pass | **Review** |
+| **Changes requested** | Unanswered reviewer comments or change requests | **Address Feedback** |
+| **Human review** | Waiting on teammate approvals | **Ask for Approval** → **Bump** |
+| **Approved · blocked** | Approved, waiting on CI, merge gates, or branch freeze | **Fix CI** / resolve blocker |
+| **Ready to merge** | Approved and green | **Merge** |
 
-Every button hands the work to the agent session that opened the PR, so its whole history stays in one place. Red CI gets a **Fix CI** button in any lane. Approval asks and bumps are always **Slack drafts**: you read them and hit send yourself. **Address Feedback** works the same way: the agent pushes fixes, but only drafts its replies to reviewers, for you to post.
+Every action routes to the omp session that owns the PR so context stays intact. Red CI offers **Fix CI** in any lane. Slack asks, bumps, and GitHub replies are always **drafted** for you to review and send. Proactive automation (`autoPr` in `~/.config/relay/board.json`) can automatically run reviewer agents, fix findings, retry/fix failing CI, and address new feedback.
 
-The PR board keeps itself current like the task board does:
+---
 
-- **Proactive reviews, CI fixes, and feedback follow-up.** When an agent opens or updates a non-draft PR, relay automatically kicks off a reviewer agent, fixes actionable findings and re-reviews until it passes, fixes failing CI, and addresses new human reviewer feedback (pushing fixes and drafting replies for you to post) — so you can fire and forget. Configure or turn off individual steps under `autoPr` in `~/.config/relay/board.json`.
-- **Feedback shows up on its own.** A card lists each open request for changes, review thread, and comment that asks for something, linking to it. Relay's small model reads plain comments once each, so a "LGTM" doesn't count. Bots and your own comments never do. Push a fix or reply, and the PR goes back to Human review.
-- **Reviews count even when you didn't press Review.** If an agent runs a reviewer on its PR on its own and forgets to record it, relay spots the reviewer's report when the session stops and records it for the board.
+## 📱 iPhone app
 
-## 🖥️ Terminal
+The native SwiftUI iPhone app (`ios/`) brings the full Relay workflow to your pocket over Tailscale or your local network:
 
-```sh
-relay
-```
+- **Tasks, Pull Requests, and Sessions tabs** with live Server-Sent Events streaming, badges for everything waiting on you, and one-tap jumps from any task or PR directly into its agent chat (automatically reopening closed sessions when needed).
+- **Twitter-style multi-host switcher.** Pair your work Mac, personal laptop, and home lab (`relay pair` + in-app QR scanner or Camera app). Each host stays completely separate—tap the host pill in the top corner to switch cleanly between computers without mixing tasks or PRs.
+- **Rich agent chat.** Live streaming Markdown, collapsible thinking blocks and tool calls, interactive `ask` question cards, camera & photo attachments, model & thinking-level switching, on-device voice dictation (Parakeet via FluidAudio), and Mac-backed **live voice calls** (`relay voice on`).
+- **14 themes** matching the Mac app (System, Catppuccin Frappé/Mocha/Macchiato/Latte, Tokyo Night, Dracula, Nord, Gruvbox Dark/Light, Rosé Pine/Dawn, One Dark, Solarized Light).
 
-Every tab runs an omp agent, and the tab bar shows each one's state. The first run starts one agent in the current folder; later runs pick up where you left off.
+See [`ios/README.md`](ios/README.md) to build and install with Xcode, and [`docs/iphone.md`](docs/iphone.md) for server, pairing, and voice details.
+
+---
+
+## 🖥️ Terminal & Mac app
+
+Running `relay` opens an isolated tmux server (`tmux -L relay`) with Relay's bundled config—never touching your `~/.tmux.conf` or existing tmux sessions. Each tab runs an omp agent with a live status indicator.
 
 | Keys | Action |
 |---|---|
-| Ctrl+N | New agent tab in the current folder |
-| Ctrl+K | Pick a tab from a list, with each agent's status |
-| Ctrl+Shift+K | Close all idle agent tabs, leaving running ones open |
-| Alt+Shift+[ / ] | Previous / next tab |
-| Ctrl+] | Zoom the current pane |
-| Ctrl+B or Ctrl+A | tmux prefix (prefix `d` detaches, prefix `&` closes a tab, prefix `B` opens the board) |
+| `Ctrl+N` | New agent tab in the current directory |
+| `Ctrl+K` | Fuzzy-pick a tab with live status |
+| `Ctrl+Shift+K` | Close all idle agent tabs |
+| `Alt+Shift+[` / `]` | Previous / next tab |
+| `Ctrl+]` | Zoom the current pane |
+| `Ctrl+B` or `Ctrl+A` | tmux prefix (`d` detach, `&` close tab, `B` open Relay.app) |
 
-relay brings its own tmux server and config, so your `~/.tmux.conf` and existing tmux sessions are never touched, and every machine looks the same.
+`relay board` opens **Relay.app** on macOS (built with SwiftUI + embedded libghostty terminal, installed to `~/Applications`). Full Mac app reference: [`docs/board.md`](docs/board.md).
 
-## 📱 iPhone
+---
 
-The Relay app shows the same conversations live. Read, reply, answer an agent's questions with a tap, dictate, or start a new agent, from anywhere on your Tailscale network. Pair as many computers as you like:
+## 🤖 Agent CLI & skill
 
-```sh
-relay server install    # once per computer, if you haven't already
-relay pair              # scan the QR code with the iPhone Camera app
-```
-
-There's also an early, Mac-only **live voice** mode to talk to an agent out loud (`relay voice on`). Build the app from [`ios/`](ios/README.md).
-
-## 🤖 For agents
-
-relay installs an omp skill (`~/.omp/agent/skills/relay`) that teaches agents to keep their task current and record their PR work, so you rarely run these by hand:
+Relay installs an `omp` skill (`~/.omp/agent/skills/relay`) so agents automatically track tasks and PR milestones:
 
 ```sh
-relay task new "Roll out the cache"     # register a task; this session is on it
-relay task plan --summary - < plan.md   # waits for approval on the board
+relay task new "Roll out the cache"          # register a task for this session
+relay task plan --summary - < plan.md        # submit plan for approval
 relay task update --blocked-on me --reason "Which region goes first?"
-relay task done --summary - < done.md   # waits in Ready to ship for you
-relay task --json                       # every task, by column
-relay board --json                      # every PR, by lane
+relay task done --summary - < done.md        # mark ready to ship
+relay task --json                            # machine-readable task board
+relay board --json                           # machine-readable PR board
 ```
 
-The full details live in two reference docs:
-
-- 📘 [**Relay (Mac app)**](docs/board.md): every task section and PR lane, each button, what gets recorded, settings (`~/.config/relay/board.json`), and how the board's endpoints stay local.
-- 📗 [**iPhone app**](docs/iphone.md): the phone server, pairing, and live voice setup.
-
-## 🔄 Updates
-
-relay checks for new releases in the background and shows `relay x.y.z available` in the tab bar. Then run `relay update`. It swaps in the new binary (and the Relay app on a Mac), checks its SHA-256, reloads the tmux config, and restarts the phone server. Running agents keep running.
+---
 
 ## 📋 Commands
 
 ```
-relay                    Open relay (creates the session on first run)
-relay board              Open the Relay app: your tasks and PRs (relay board --help)
-relay task               Your tasks, which agents keep current (relay task --help)
-relay pair [address]     Show a QR code that adds this computer to the Relay iPhone app
-relay server             Run the phone server in the foreground
-relay server install     Run the phone server in the background, starting at login
-relay server uninstall   Stop and remove the background phone server
-relay server status      Show whether the background phone server is running
-relay voice [on|off]     Turn phone voice calls on or off (off by default; Mac only)
-relay close-idle         Close all idle agent tabs, leaving running ones open
-relay update             Install the latest release
+relay                    Open relay terminal multiplexer
+relay board              Open Relay.app on macOS (relay board --help)
+relay task               Inspect or update tasks (relay task --help)
+relay pair [address]     Print a QR code to pair this computer with the iPhone app
+relay server             Run the server in the foreground
+relay server install     Install & start the background server at login
+relay server uninstall   Stop and remove the background server
+relay server status      Check background server status
+relay voice [on|off]     Enable or disable Mac live voice calls (off by default)
+relay close-idle         Close idle agent tabs
+relay update             Upgrade relay and Relay.app to the latest release
 relay reload             Re-apply relay's tmux config to the running session
-relay version            Print the version
+relay version            Print the installed version
 ```
+
+---
 
 ## 🧑‍💻 Development
 
-relay is TypeScript compiled into a standalone binary with [Bun](https://bun.sh).
+Relay's CLI and server are TypeScript compiled into a standalone binary with [Bun](https://bun.sh):
 
 ```sh
 bun install
-bun run dev          # run from source
+bun run dev                  # run from source
 bun run typecheck
 bun test
-bun run build        # dist/relay
-macos/scripts/build.sh   # build the Relay app and install it to ~/Applications
+bun run build                # dist/relay
+macos/scripts/build.sh       # build & install ~/Applications/Relay.app (macOS 26+ CLT)
+swift ios/scripts/generate-icon.swift   # regenerate the 1024px AppIcon.png
 ```
 
-`RELAY_TMUX_SOCKET` and `RELAY_PORT` let a development copy run beside your real relay without touching it; `relay board` passes `RELAY_PORT` on to the app.
+`RELAY_TMUX_SOCKET` and `RELAY_PORT` isolate a development instance beside your live Relay.
 
-The Relay app in [`macos/`](macos/) is a SwiftUI app built with Swift Package Manager, so it needs only the Command Line Tools with the macOS 26 SDK (Swift 6.2 or newer), not Xcode. `macos/scripts/build.sh` builds it for this Mac, turns the iPhone app's icon into a macOS one, ad-hoc signs the bundle, and installs it as `~/Applications/Relay.app`, reopening it if it was open.
-
-To release, bump `version` in `package.json`, commit, and push a matching `vX.Y.Z` tag. The release workflow builds binaries for every platform and the Relay app (a universal `relay-macos.zip`), publishes them with a `checksums.txt`, and every machine then sees the update.
+To build the iPhone app, see [`ios/README.md`](ios/README.md). To cut a release, bump `version` in `package.json`, commit, and push a matching `vX.Y.Z` tag.
 
 ## License
 

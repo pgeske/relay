@@ -37,7 +37,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Relay uses the camera to attach photos to messages.</string>
+	<string>Relay uses the camera to scan pairing QR codes and attach photos to tasks and messages.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Relay uses the microphone to dictate messages and for live voice calls with your agent.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

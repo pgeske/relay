@@ -61,7 +61,7 @@ targets:
         NSMicrophoneUsageDescription: Relay uses the microphone to dictate messages and for live voice calls with your agent.
         UIBackgroundModes:
           - audio
-        NSCameraUsageDescription: Relay uses the camera to attach photos to messages.
+        NSCameraUsageDescription: Relay uses the camera to scan pairing QR codes and attach photos to tasks and messages.
         NSPhotoLibraryUsageDescription: Relay lets you attach photos from your library to messages.
         CFBundleURLTypes:
           - CFBundleURLName: com.pgeske.relay.pair

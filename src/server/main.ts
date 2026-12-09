@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
-import { isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
+import { isAllowedBoardRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
 import { createTaskFromBoard, editTaskFromBoard, parseNewTask, parseTaskEdit, readJsonBody, runTaskAction, type NewTaskRequest, type TaskEditRequest } from "../board/taskServe.ts";
 import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
@@ -326,6 +326,8 @@ function actionPayload(result: BoardActionResult): Record<string, unknown> {
     message: result.message,
     ...(result.silent === undefined ? {} : { silent: result.silent }),
     ...(result.openedSession ? { openedSession: true } : {}),
+    ...(result.paneId ? { paneId: result.paneId } : {}),
+    ...(result.task === undefined ? {} : { task: result.task }),
   };
 }
 
@@ -512,9 +514,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     sendJson(res, 404, { error: "not found" });
     return;
   }
-  // The board's controls type into your sessions, so its endpoints answer only this computer, besides needing the token.
-  if (segments[1] === "board" && !isLocalRequest(req)) {
-    sendJson(res, 403, { error: "the board only answers this computer" });
+  // On loopback, reject DNS-rebound Host headers on top of the bearer token and private-network check.
+  if (segments[1] === "board" && !isAllowedBoardRequest(req)) {
+    sendJson(res, 403, { error: "the board only answers local, LAN, or Tailscale requests" });
     return;
   }
   if (!isAuthorized(req)) {

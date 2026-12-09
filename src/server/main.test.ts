@@ -40,9 +40,9 @@ test("the board's endpoints need relay's token", async () => {
   expect((await review({ authorization: "Bearer not-the-token" })).status).toBe(401);
 });
 
-test("and answer only requests that name this computer, whatever the token", async () => {
+test("and reject DNS-rebound Host headers on loopback, whatever the token", async () => {
   const rebound = { host: `evil.example:${port}`, authorization: `Bearer ${loadToken()}` };
-  expect(await review(rebound)).toEqual({ status: 403, body: { error: "the board only answers this computer" } });
+  expect(await review(rebound)).toEqual({ status: 403, body: { error: "the board only answers local, LAN, or Tailscale requests" } });
   expect((await call("GET", "/api/board", rebound)).status).toBe(403);
   expect((await call("GET", "/api/board/events", rebound)).status).toBe(403);
 });
