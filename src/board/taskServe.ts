@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir } from "node:os";
-import { THINKING_LEVELS, listModels } from "../server/modelState.ts";
+import { THINKING_LEVELS, listModels, type ModelOption } from "../server/modelState.ts";
 import { parsePaneTitle, type SessionStatus } from "../server/sessions.ts";
 import { parseUploadedImages, saveUploadedImages, type UploadedImage } from "../server/uploads.ts";
 import { killWindow, pasteText, type Pane } from "../tmux.ts";
@@ -32,6 +32,7 @@ import {
   sendBack,
   taskRef,
   taskSessions,
+  updateTask,
   type Task,
   type TaskSession,
 } from "./taskStore.ts";
@@ -60,12 +61,16 @@ function prReviewAsk(): string {
   );
 }
 
-function startPrompt(task: Task): string {
+export function startPrompt(task: Task): string {
   const plan = task.approvePlan
     ? "When you have a plan, record it with `relay task plan --summary -` (the plan on stdin, through a heredoc) and stop there: I approve it on the board before you carry it out."
     : "It skips plan approval: once you know what to do, go ahead and do it.";
-  // A task made on the board is named from its details, so they carry the whole request.
-  const request = task.details ? `\n\n${task.details}\n\n` : `: ${task.title}\n\n`;
+  const details = task.details?.trim();
+  const request = details
+    ? details === task.title.trim()
+      ? `\n\n${details}\n\n`
+      : `: ${task.title}\n\n${details}\n\n`
+    : `: ${task.title}\n\n`;
   return (
     `I started ${taskRef(task.id)} from Relay${request}` +
     `This session is on it already. Follow the Tasks section of the relay skill: relay keeps the card's stage and status current on its own, ` +
@@ -446,6 +451,91 @@ export async function createTaskFromBoard(request: NewTaskRequest): Promise<Boar
   }
 }
 
+/** Fields to update on an existing task from the board (idea ticket editor or inline model picker). */
+export interface TaskEditRequest {
+  task: number;
+  title?: string;
+  details?: string | null;
+  /** Additional screenshots pasted while editing, appended to details. */
+  images: UploadedImage[];
+  approvePlan?: boolean;
+  /** `undefined` leaves it unchanged; `null` resets to omp's default. */
+  model?: string | null;
+  /** `undefined` leaves it unchanged; `null` resets to omp's default. */
+  thinkingLevel?: string | null;
+  /** Save and immediately start a session on the updated task. */
+  start: boolean;
+}
+
+/** Updates a task's title, context, plan-approval setting, or launch model, and optionally starts it. */
+export async function editTaskFromBoard(request: TaskEditRequest): Promise<BoardActionResult> {
+  let selectedOption: ModelOption | undefined;
+  if (typeof request.model === "string") {
+    selectedOption = (await listModels()).find((option) => option.selector === request.model);
+    if (!selectedOption) return { status: 400, message: `omp has no model ${request.model}` };
+  }
+
+  const db = openBoardStore();
+  let existing: Task | null;
+  try {
+    existing = getTask(db, request.task);
+  } finally {
+    db.close();
+  }
+  if (!existing) return { status: 404, message: `no task ${taskRef(request.task)}` };
+  if (request.start && existing.stage === "done") {
+    return { status: 409, message: `${taskRef(request.task)} is already shipped` };
+  }
+
+  const attachments = request.images.length > 0 ? (await saveUploadedImages(request.images)).join("\n") : "";
+  let details = request.details;
+  if (attachments) {
+    const base = (details !== undefined ? details : existing.details)?.trim() ?? "";
+    details = [base, attachments].filter(Boolean).join("\n\n");
+  }
+
+  let thinkingLevel = request.thinkingLevel;
+  if (selectedOption && thinkingLevel === undefined && existing.thinkingLevel && !selectedOption.thinkingLevels.includes(existing.thinkingLevel)) {
+    thinkingLevel = null;
+  }
+
+  const at = new Date().toISOString();
+  const writeDb = openBoardStore();
+  let updated: Task;
+  try {
+    updated = updateTask(writeDb, request.task, {
+      title: request.title,
+      details,
+      approvePlan: request.approvePlan,
+      model: request.model,
+      thinkingLevel,
+      at,
+    });
+  } finally {
+    writeDb.close();
+  }
+
+  notifyBoardChanged({ wakeWorkstreams: true });
+
+  if (!request.start) {
+    const onlyModel =
+      request.title === undefined &&
+      details === undefined &&
+      request.approvePlan === undefined &&
+      (request.model !== undefined || thinkingLevel !== undefined);
+    return { status: 200, message: onlyModel ? `Updated model for ${taskRef(updated.id)}` : `Saved ${taskRef(updated.id)}` };
+  }
+
+  try {
+    const message = await startTask(updated);
+    notifyBoardChanged();
+    return { status: 200, message };
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { status: error instanceof ActionError ? error.status : 500, message: `Saved ${taskRef(updated.id)}, but couldn't start it: ${why}` };
+  }
+}
+
 /** Reads a small JSON body, refusing anything past `maxBytes`. */
 export async function readJsonBody(req: IncomingMessage, maxBytes = MAX_TASK_BODY_BYTES): Promise<Record<string, unknown>> {
   let raw = "";
@@ -477,5 +567,81 @@ export function parseNewTask(body: Record<string, unknown>): NewTaskRequest {
     start: body.start === true,
     model: text("model") || undefined,
     thinkingLevel,
+  };
+}
+
+/** Checks an Edit Task body's fields, preserving the distinction between omitted keys and explicit `null` resets. */
+export function parseTaskEdit(body: Record<string, unknown>): TaskEditRequest {
+  const task = body.task;
+  if (typeof task !== "number" || !Number.isSafeInteger(task) || task <= 0) throw new Error("missing task");
+
+  let title: string | undefined;
+  if ("title" in body && body.title !== undefined) {
+    if (typeof body.title !== "string") throw new Error("title must be text");
+    const normalized = body.title.replace(/\s+/g, " ").trim();
+    if (!normalized) throw new Error("title cannot be empty");
+    title = normalized;
+  }
+
+  let details: string | null | undefined;
+  if ("details" in body && body.details !== undefined) {
+    if (body.details === null) {
+      details = null;
+    } else if (typeof body.details === "string") {
+      const trimmed = body.details.trim();
+      details = trimmed ? trimmed : null;
+    } else {
+      throw new Error("details must be text");
+    }
+  }
+
+  let approvePlan: boolean | undefined;
+  if ("approvePlan" in body && body.approvePlan !== undefined) {
+    if (typeof body.approvePlan !== "boolean") throw new Error("approvePlan must be true or false");
+    approvePlan = body.approvePlan;
+  }
+
+  let model: string | null | undefined;
+  if ("model" in body && body.model !== undefined) {
+    if (body.model === null) {
+      model = null;
+    } else if (typeof body.model === "string") {
+      const trimmed = body.model.trim();
+      model = trimmed ? trimmed : null;
+    } else {
+      throw new Error("model must be text");
+    }
+  }
+
+  let thinkingLevel: string | null | undefined;
+  if ("thinkingLevel" in body && body.thinkingLevel !== undefined) {
+    if (body.thinkingLevel === null) {
+      thinkingLevel = null;
+    } else if (typeof body.thinkingLevel === "string") {
+      const trimmed = body.thinkingLevel.trim();
+      if (!trimmed) {
+        thinkingLevel = null;
+      } else {
+        if (THINKING_LEVELS[trimmed] !== true) throw new Error(`unknown thinking level: ${trimmed}`);
+        thinkingLevel = trimmed;
+      }
+    } else {
+      throw new Error("thinkingLevel must be text");
+    }
+  }
+
+  if ("start" in body && body.start !== undefined && typeof body.start !== "boolean") {
+    throw new Error("start must be true or false");
+  }
+
+  return {
+    task,
+    title,
+    details,
+    images: parseUploadedImages(body.images),
+    approvePlan,
+    model,
+    thinkingLevel,
+    start: body.start === true,
   };
 }

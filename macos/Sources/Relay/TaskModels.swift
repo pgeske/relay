@@ -77,6 +77,12 @@ struct TaskCard: Decodable, Sendable, Identifiable {
     var ref: String
     var title: String
     var details: String?
+    /// Whether the agent pauses for plan approval before carrying out the task.
+    var approvePlan: Bool?
+    /// Model (`provider/id`) its sessions start on; nil for omp's default.
+    var model: String?
+    /// Thinking level its sessions start on; nil for omp's default.
+    var thinkingLevel: String?
     /// Its color, shared with its PRs' chips.
     var hue: Int
     var stage: String
@@ -107,6 +113,8 @@ struct TaskCard: Decodable, Sendable, Identifiable {
 extension TaskCard {
     var unshippedWaitsOn: [RelatedTask] { (dependsOn ?? []).filter { !$0.shipped } }
     var unshippedBlocks: [RelatedTask] { (neededBy ?? []).filter { !$0.shipped } }
+    /// Whether this task is still an unstarted idea that can be shaped like a ticket before launching.
+    var isIdea: Bool { stage == "idea" }
 }
 
 struct RelatedTask: Decodable, Sendable, Identifiable {
@@ -236,6 +244,40 @@ struct NewTask: Encodable, Sendable {
     }
 }
 
+/// Distinguishes "leave this field alone" from "explicitly set or clear (null) this field".
+enum PatchField<T: Encodable & Sendable>: Sendable {
+    case unchanged
+    case set(T)
+}
+
+/// Partial update for an existing task (`POST /api/board/tasks/actions/edit`).
+struct TaskEdit: Encodable, Sendable {
+    var task: Int
+    var title: String?
+    var details: PatchField<String?> = .unchanged
+    var images: [NewTask.Image] = []
+    var approvePlan: Bool?
+    var model: PatchField<String?> = .unchanged
+    var thinkingLevel: PatchField<String?> = .unchanged
+    var start = false
+
+    private enum CodingKeys: String, CodingKey {
+        case task, title, details, images, approvePlan, model, thinkingLevel, start
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(task, forKey: .task)
+        if let title { try container.encode(title, forKey: .title) }
+        if case .set(let value) = details { try container.encode(value, forKey: .details) }
+        if !images.isEmpty { try container.encode(images, forKey: .images) }
+        if let approvePlan { try container.encode(approvePlan, forKey: .approvePlan) }
+        if case .set(let value) = model { try container.encode(value, forKey: .model) }
+        if case .set(let value) = thinkingLevel { try container.encode(value, forKey: .thinkingLevel) }
+        if start { try container.encode(true, forKey: .start) }
+    }
+}
+
 /// The models omp can start a session on, from `GET /api/models`, and the one it starts on by default.
 struct ModelChoices: Decodable, Sendable {
     var models: [ModelOption]
@@ -248,6 +290,23 @@ struct ModelChoices: Decodable, Sendable {
 
     func option(_ selector: String?) -> ModelOption? {
         models.first { $0.selector == selector }
+    }
+
+    /// "Opus 5.5 · Medium": what a session will run on, with omp's configured defaults filled in.
+    func summary(model: String?, level: String?) -> String {
+        let selector = model ?? defaults.model
+        let option = option(selector)
+        let name = option?.shortName ?? selector?.split(separator: "/").last.map(String.init) ?? "Default model"
+        guard let resolvedLevel = level ?? defaults.thinkingLevel, option?.thinkingLevels.isEmpty == false else { return name }
+        return "\(name) · \(ModelOption.levelLabel(resolvedLevel))"
+    }
+
+    /// Fallback label when `/api/models` hasn't loaded yet, shown only if the task names a model.
+    static func fallbackSummary(model: String?, level: String?) -> String? {
+        guard let model else { return nil }
+        let name = model.split(separator: "/").last.map(String.init) ?? model
+        guard let level else { return name }
+        return "\(name) · \(ModelOption.levelLabel(level))"
     }
 
     /// Providers in the order omp lists them, without repeats.

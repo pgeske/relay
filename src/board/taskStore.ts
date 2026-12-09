@@ -88,7 +88,8 @@ export type TaskEventKind =
   | "resumed"
   | "done"
   | "reopened"
-  | "retitled";
+  | "retitled"
+  | "updated";
 
 export interface TaskEvent {
   taskId: number;
@@ -560,6 +561,72 @@ export function renameTask(db: Database, id: number, title: string, at: string, 
     const lock = options?.lock === true;
     db.query("UPDATE tasks SET title = ?, title_locked = CASE WHEN ? THEN 1 ELSE title_locked END WHERE id = ?").run(title, lock ? 1 : 0, id);
     if (title !== task.title) addEvent(db, id, at, "retitled", task.stage, title, false);
+    return getTask(db, id)!;
+  })();
+}
+
+export interface TaskUpdate {
+  /** Explicit new title; locks the title when changed from the existing title. */
+  title?: string;
+  /** Updated details/context text; null clears it. */
+  details?: string | null;
+  approvePlan?: boolean;
+  /** Updated model selector; null resets to omp's default. */
+  model?: string | null;
+  /** Updated thinking level; null resets to omp's default. */
+  thinkingLevel?: string | null;
+  at: string;
+}
+
+/**
+ * Updates an existing task's ticket fields (title, context/details, plan-approval toggle, and
+ * launch model/thinking level). Changing the title locks it against automatic retitling.
+ */
+export function updateTask(db: Database, id: number, patch: TaskUpdate): Task {
+  return db.transaction(() => {
+    const task = getTask(db, id);
+    if (!task) throw new Error(`no task T-${id}`);
+    const nextTitle = patch.title !== undefined ? patch.title : task.title;
+    const titleChanged = nextTitle !== task.title;
+    const nextDetails = patch.details !== undefined ? patch.details : task.details;
+    const detailsChanged = nextDetails !== task.details;
+    const nextApprovePlan = patch.approvePlan !== undefined ? patch.approvePlan : task.approvePlan;
+    const approvePlanChanged = nextApprovePlan !== task.approvePlan;
+    const nextModel = patch.model !== undefined ? patch.model : task.model;
+    const nextThinkingLevel = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.thinkingLevel;
+    const modelChanged = nextModel !== task.model || nextThinkingLevel !== task.thinkingLevel;
+
+    if (!titleChanged && !detailsChanged && !approvePlanChanged && !modelChanged) return task;
+
+    db.query(
+      `UPDATE tasks
+       SET title = $title,
+           title_locked = CASE WHEN $titleChanged THEN 1 ELSE title_locked END,
+           details = $details,
+           approve_plan = $approvePlan,
+           model = $model,
+           thinking_level = $thinkingLevel,
+           updated_at = $at
+       WHERE id = $id`,
+    ).run({
+      $id: id,
+      $title: nextTitle,
+      $titleChanged: titleChanged ? 1 : 0,
+      $details: nextDetails,
+      $approvePlan: nextApprovePlan ? 1 : 0,
+      $model: nextModel,
+      $thinkingLevel: nextThinkingLevel,
+      $at: patch.at,
+    });
+
+    if (titleChanged) addEvent(db, id, patch.at, "retitled", task.stage, nextTitle, false);
+    const changedParts: string[] = [];
+    if (detailsChanged) changedParts.push("context");
+    if (modelChanged) changedParts.push("model");
+    if (approvePlanChanged) changedParts.push("plan approval");
+    if (changedParts.length > 0) {
+      addEvent(db, id, patch.at, "updated", task.stage, `Updated ${changedParts.join(", ")}`, false);
+    }
     return getTask(db, id)!;
   })();
 }

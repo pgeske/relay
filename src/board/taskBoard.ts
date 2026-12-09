@@ -190,6 +190,12 @@ export interface TaskCardView {
   ref: string;
   title: string;
   details: string | null;
+  /** Whether the agent pauses for plan approval before carrying out the task. */
+  approvePlan: boolean;
+  /** Model (`provider/id`) its sessions start on; null for omp's default. */
+  model: string | null;
+  /** Thinking level its sessions start on; null for omp's default. */
+  thinkingLevel: string | null;
   /** Its color, 0 to 7, so its card and its PRs on the PR board match. */
   hue: number;
   dependsOn: RelatedTaskView[];
@@ -534,6 +540,7 @@ const EVENT_TEXT: Record<TaskEvent["kind"], (event: TaskEvent) => string> = {
   done: () => "Shipped",
   reopened: () => "Reopened",
   retitled: (event) => (event.text ? `Renamed to "${event.text}"` : "Renamed"),
+  updated: (event) => event.text ?? "Updated",
 };
 
 /** How many history lines a card's details show. */
@@ -629,6 +636,9 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
     dependsOn: (inputs.relations.get(task.id)?.dependsOn ?? []).map(withHue),
     neededBy: (inputs.relations.get(task.id)?.neededBy ?? []).map(withHue),
     details: task.details,
+    approvePlan: task.approvePlan,
+    model: task.model,
+    thinkingLevel: task.thinkingLevel,
     hue: taskHue(task.id),
     stage: task.stage,
     stageLabel: STAGE_LABELS[task.stage],

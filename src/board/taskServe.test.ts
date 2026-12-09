@@ -1,0 +1,93 @@
+import { describe, expect, test } from "bun:test";
+import { parseTaskEdit, startPrompt } from "./taskServe.ts";
+import type { Task } from "./taskStore.ts";
+
+function sampleTask(overrides: Partial<Task> = {}): Task {
+  return {
+    id: 42,
+    title: "Clean up feature flag",
+    details: null,
+    stage: "idea",
+    status: null,
+    statusAt: null,
+    blockedOn: null,
+    blockedReason: null,
+    blockedAt: null,
+    approvePlan: true,
+    plan: null,
+    planAt: null,
+    planApprovedAt: null,
+    cwd: "/tmp",
+    model: null,
+    thinkingLevel: null,
+    createdAt: "2026-11-04T10:00:00Z",
+    updatedAt: "2026-11-04T10:00:00Z",
+    finishedAt: null,
+    finishNote: null,
+    doneAt: null,
+    pausedAt: null,
+    autoReportedAt: null,
+    titleLocked: false,
+    ...overrides,
+  };
+}
+
+describe("parseTaskEdit", () => {
+  test("distinguishes omitted keys from explicit null resets", () => {
+    const modelOnly = parseTaskEdit({ task: 12, model: null, thinkingLevel: "high" });
+    expect(modelOnly).toEqual({
+      task: 12,
+      title: undefined,
+      details: undefined,
+      images: [],
+      approvePlan: undefined,
+      model: null,
+      thinkingLevel: "high",
+      start: false,
+    });
+  });
+
+  test("parses full ticket edit and normalizes title whitespace", () => {
+    const parsed = parseTaskEdit({
+      task: 7,
+      title: "  Fix   retry\nbackoff ",
+      details: "  Add jitter and cap at 30s  ",
+      approvePlan: false,
+      model: "anthropic/claude-opus-4-6",
+      thinkingLevel: "medium",
+      start: true,
+    });
+    expect(parsed).toEqual({
+      task: 7,
+      title: "Fix retry backoff",
+      details: "Add jitter and cap at 30s",
+      images: [],
+      approvePlan: false,
+      model: "anthropic/claude-opus-4-6",
+      thinkingLevel: "medium",
+      start: true,
+    });
+  });
+
+  test("rejects invalid fields", () => {
+    expect(() => parseTaskEdit({})).toThrow(/missing task/);
+    expect(() => parseTaskEdit({ task: 1, title: "   " })).toThrow(/title cannot be empty/);
+    expect(() => parseTaskEdit({ task: 1, thinkingLevel: "ultra" })).toThrow(/unknown thinking level/);
+    expect(() => parseTaskEdit({ task: 1, approvePlan: "yes" })).toThrow(/approvePlan must be true or false/);
+    expect(() => parseTaskEdit({ task: 1, start: 1 })).toThrow(/start must be true or false/);
+  });
+});
+
+describe("startPrompt", () => {
+  test("includes both title and additional context without duplicating identical text", () => {
+    const withExtra = startPrompt(sampleTask({ title: "Clean up feature flag", details: "Also remove the legacy fallback in staging." }));
+    expect(withExtra).toContain("I started T-42 from Relay: Clean up feature flag\n\nAlso remove the legacy fallback in staging.\n\n");
+
+    const identical = startPrompt(sampleTask({ title: "Clean up feature flag", details: "Clean up feature flag" }));
+    expect(identical).toContain("I started T-42 from Relay\n\nClean up feature flag\n\n");
+    expect(identical).not.toContain("Clean up feature flag\n\nClean up feature flag");
+
+    const titleOnly = startPrompt(sampleTask({ title: "Clean up feature flag", details: null }));
+    expect(titleOnly).toContain("I started T-42 from Relay: Clean up feature flag\n\n");
+  });
+});

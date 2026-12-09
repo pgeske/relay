@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
 import { isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
-import { createTaskFromBoard, parseNewTask, readJsonBody, runTaskAction, type NewTaskRequest } from "../board/taskServe.ts";
+import { createTaskFromBoard, editTaskFromBoard, parseNewTask, parseTaskEdit, readJsonBody, runTaskAction, type NewTaskRequest, type TaskEditRequest } from "../board/taskServe.ts";
 import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
 import { startWorkstreams } from "../board/workstreams.ts";
@@ -373,24 +373,29 @@ async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: strin
     return;
   }
   if (req.method !== "POST") throw new HttpError(405, "method not allowed");
+  const isEdit = !isCreate && rest[1] === "edit";
   let body: Record<string, unknown>;
   let request: NewTaskRequest | null = null;
+  let editRequest: TaskEditRequest | null = null;
   try {
     body = await readJsonBody(req);
     if (isCreate) request = parseNewTask(body);
+    else if (isEdit) editRequest = parseTaskEdit(body);
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : "bad request");
   }
   const result = request
     ? await createTaskFromBoard(request)
-    : await runTaskAction(rest[1], {
-        task: typeof body.task === "number" ? body.task : undefined,
-        prerequisite: typeof body.prerequisite === "number" ? body.prerequisite : undefined,
-        session: typeof body.session === "string" ? body.session : undefined,
-        plan: typeof body.plan === "string" ? body.plan : undefined,
-        title: typeof body.title === "string" ? body.title : undefined,
-        focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
-      });
+    : editRequest
+      ? await editTaskFromBoard(editRequest)
+      : await runTaskAction(rest[1], {
+          task: typeof body.task === "number" ? body.task : undefined,
+          prerequisite: typeof body.prerequisite === "number" ? body.prerequisite : undefined,
+          session: typeof body.session === "string" ? body.session : undefined,
+          plan: typeof body.plan === "string" ? body.plan : undefined,
+          title: typeof body.title === "string" ? body.title : undefined,
+          focusTerminal: typeof body.focusTerminal === "boolean" ? body.focusTerminal : undefined,
+        });
   sendJson(res, result.status, actionPayload(result));
 }
 
