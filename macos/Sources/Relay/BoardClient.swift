@@ -153,6 +153,11 @@ struct BoardClient: Sendable {
         try await post("api/board/tasks", body: try JSONEncoder().encode(task))
     }
 
+    /// Updates an existing task's title, context, settings, or launch model, optionally starting it.
+    func editTask(_ edit: TaskEdit) async throws -> ActionResult {
+        try await post("api/board/tasks/actions/edit", body: try JSONEncoder().encode(edit))
+    }
+
     /// The models omp can start a task's sessions on, and its default.
     func models() async throws -> ModelChoices {
         let (data, response) = try await send("api/models")

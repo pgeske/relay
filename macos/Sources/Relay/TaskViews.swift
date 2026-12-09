@@ -382,6 +382,9 @@ struct TaskMenuItems: View {
         if let onShowDetails {
             Button("Show Details", systemImage: "info.circle", action: onShowDetails)
         }
+        if card.isIdea {
+            Button("Edit Idea…", systemImage: "square.and.pencil") { model.editingIdea = card }
+        }
         ForEach(card.steps.filter { $0.action != "open" }, id: \.self) { step in
             Button(step.confirm == nil ? step.label : "\(step.label)…", systemImage: step.symbol) { model.request(step, on: .task(card.id)) }
         }
@@ -430,6 +433,9 @@ struct TaskDetailsPopover: View {
                         MarkdownText(text: details).foregroundStyle(.secondary)
                     }
                     TurnLine(turn: card.turn)
+                    if card.isIdea {
+                        ideaSettingsRow
+                    }
                     if let status = card.status {
                         StatusText(status: status)
                     }
@@ -501,15 +507,49 @@ struct TaskDetailsPopover: View {
             .padding(.horizontal, -6)
             .frame(maxHeight: 480 * Zoom.shared.scale)
             .scrollBounceBehavior(.basedOnSize)
-            if !card.steps.isEmpty || card.running != nil {
+            if !card.steps.isEmpty || card.running != nil || card.isIdea {
                 Divider()
-                TaskStepSlot(card: card) { isPresented = false }
+                HStack(spacing: 8) {
+                    if card.isIdea {
+                        Button {
+                            isPresented = false
+                            model.editingIdea = card
+                        } label: {
+                            Label("Edit…", systemImage: "square.and.pencil")
+                        }
+                        .buttonStyle(.glass)
+                        .help("Edit title, context, and model before starting")
+                    }
+                    TaskStepSlot(card: card) { isPresented = false }
+                }
             }
         }
         .font(.zoomed(.subheadline))
         .padding(16)
         .frame(width: 460 * Zoom.shared.scale)
         .relayTheme(.presented)
+    }
+
+    @ViewBuilder private var ideaSettingsRow: some View {
+        let modelText = model.modelChoices?.summary(model: card.model, level: card.thinkingLevel)
+            ?? ModelChoices.fallbackSummary(model: card.model, level: card.thinkingLevel)
+            ?? "Default model"
+        let isCustomModel = card.model != nil || card.thinkingLevel != nil
+        let approvePlan = card.approvePlan ?? true
+        FlowLayout(spacing: 6) {
+            Label(isCustomModel ? modelText : "\(modelText) (default)", systemImage: "cpu")
+                .font(.zoomed(.caption).weight(.medium))
+                .foregroundStyle(isCustomModel ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isCustomModel ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .capsule)
+            Label(approvePlan ? "Approve plan first" : "Skips plan approval", systemImage: approvePlan ? "checkmark.circle.fill" : "bolt.fill")
+                .font(.zoomed(.caption).weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.quaternary.opacity(0.6), in: .capsule)
+        }
     }
 }
 
@@ -687,7 +727,7 @@ struct NewTaskSheet: View {
                     screenshots += pasted
                 }
                 .frame(minHeight: 200 * Zoom.shared.scale)
-                if !screenshots.isEmpty { screenshotStrip }
+                if !screenshots.isEmpty { ScreenshotStrip(screenshots: $screenshots) }
                 options
                 if let dictationError = dictation.error {
                     DictationErrorBanner(error: dictationError) {
@@ -849,8 +889,285 @@ struct NewTaskSheet: View {
         }
     }
 
-    /// The pasted screenshots as thumbnails, each with a button to take it back out.
-    private var screenshotStrip: some View {
+}
+
+/// Ticket-style editor for an unstarted idea: review or update its title, context/details,
+/// screenshots, plan-approval toggle, and launch model before starting (⌘↩) or saving for later.
+struct EditIdeaSheet: View {
+    let card: TaskCard
+
+    @Environment(BoardModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var details: String
+    @State private var screenshots: [Screenshot] = []
+    @State private var approvePlan: Bool
+    @State private var chosenModel: String?
+    @State private var chosenLevel: String?
+    @State private var dictation = VoiceDictationController()
+    @State private var editorFocusTrigger = 0
+
+    init(card: TaskCard) {
+        self.card = card
+        _title = State(initialValue: card.title)
+        _details = State(initialValue: card.details ?? "")
+        _approvePlan = State(initialValue: card.approvePlan ?? true)
+        _chosenModel = State(initialValue: card.model)
+        _chosenLevel = State(initialValue: card.thinkingLevel)
+    }
+
+    private var trimmedTitle: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedDetails: String {
+        details.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasChanges: Bool {
+        trimmedTitle != card.title
+            || trimmedDetails != (card.details ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            || !screenshots.isEmpty
+            || approvePlan != (card.approvePlan ?? true)
+            || chosenModel != card.model
+            || chosenLevel != card.thinkingLevel
+    }
+
+    private var isSaving: Bool {
+        model.isEditingTask(card.id)
+    }
+
+    private var canSave: Bool {
+        guard !isSaving, !dictation.isTranscribing, !trimmedTitle.isEmpty else { return false }
+        return hasChanges || dictation.isRecording
+    }
+
+    private var canStart: Bool {
+        !isSaving && !dictation.isTranscribing && !trimmedTitle.isEmpty
+    }
+
+    var body: some View {
+        let depCount = card.unshippedWaitsOn.count + card.unshippedBlocks.count
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(taskColor(card.hue))
+                            .frame(width: 7 * Zoom.shared.scale, height: 7 * Zoom.shared.scale)
+                        Text("\(card.ref) · Idea")
+                            .font(.zoomed(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                            .kerning(0.6)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                    if card.dependsOn != nil {
+                        Button {
+                            dismiss()
+                            model.editingDependencies = card
+                        } label: {
+                            Label(depCount > 0 ? "Dependencies (\(depCount))" : "Dependencies", systemImage: "link")
+                                .font(.zoomed(.caption).weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("View or edit task dependencies")
+                    }
+                    closeButton
+                }
+
+                TextField("Title", text: $title)
+                    .font(.zoomed(.title3).weight(.semibold))
+                    .textFieldStyle(.plain)
+                    .onSubmit { editorFocusTrigger += 1 }
+
+                Divider().opacity(0.6)
+
+                DetailsEditor(
+                    text: $details,
+                    placeholder: dictation.isRecording
+                        ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
+                        : "Add context, links, or instructions for the agent. Paste or drop screenshots here too.",
+                    focusOnAppear: true,
+                    focusTrigger: editorFocusTrigger,
+                    onSubmit: { submit(start: true) },
+                    onCancel: {
+                        if dictation.isActive {
+                            dictation.cancel()
+                        } else {
+                            dismiss()
+                        }
+                    }
+                ) { pasted in
+                    screenshots += pasted
+                }
+                .frame(minHeight: 200 * Zoom.shared.scale)
+
+                if !screenshots.isEmpty { ScreenshotStrip(screenshots: $screenshots) }
+                options
+                if let dictationError = dictation.error {
+                    DictationErrorBanner(error: dictationError) {
+                        dictation.error = nil
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+            .padding(.bottom, 18)
+            Divider()
+            actions
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .font(.zoomed(.body))
+        .frame(width: 640 * Zoom.shared.scale)
+        .onAppear {
+            dictation.recheckHandy()
+        }
+        .onDisappear {
+            dictation.cancel()
+        }
+        .onChange(of: details) {
+            if dictation.error == .noSpeechDetected { dictation.error = nil }
+        }
+        .task {
+            await model.loadModelChoices()
+        }
+    }
+
+    private var options: some View {
+        FlowLayout(spacing: 8) {
+            Toggle(isOn: $approvePlan) {
+                Label("Approve plan first", systemImage: approvePlan ? "checkmark.circle.fill" : "circle")
+                    .lineLimit(1)
+            }
+            .toggleStyle(ChipToggleStyle())
+            .fixedSize()
+            .help("Review the agent's plan on the board before it starts the work")
+            if let choices = model.modelChoices {
+                ModelChip(
+                    choices: choices,
+                    model: $chosenModel,
+                    level: $chosenLevel,
+                    help: chosenModel == nil && chosenLevel == nil
+                        ? "Using omp's default model — click to change"
+                        : "The model and thinking level its sessions start on"
+                )
+            }
+        }
+        .controlSize(.large)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            VoiceDictationControl(dictation: dictation, isDisabled: isSaving) {
+                stopAndInsert()
+            }
+            Spacer(minLength: 0)
+            if isSaving { ProgressView().controlSize(.small) }
+            Button { submit(start: false) } label: {
+                Label("Save", systemImage: "checkmark")
+                    .font(.zoomed(.body).weight(.medium))
+                    .padding(.horizontal, 2)
+            }
+            .buttonStyle(.glass)
+            .fixedSize()
+            .disabled(!canSave)
+            .help(dictation.isRecording ? "Stop recording, insert text, and save changes" : "Save changes without starting")
+            Button { submit(start: true) } label: {
+                HStack(spacing: 6) {
+                    Label(hasChanges || dictation.isRecording ? "Save & Start" : "Start", systemImage: "play.fill")
+                        .font(.zoomed(.body).weight(.semibold))
+                    Text("⌘↩").font(.zoomed(.callout)).opacity(0.65)
+                }
+                .padding(.horizontal, 2)
+            }
+            .buttonStyle(StartButtonStyle())
+            .fixedSize()
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!canStart)
+            .help(dictation.isRecording ? "Stop recording, save changes, and start a session (⌘↩)" : "Start a session with this context and model (⌘↩)")
+        }
+        .lineLimit(1)
+        .controlSize(.large)
+        .animation(.easeOut(duration: 0.16), value: dictation.phase)
+    }
+
+    @ViewBuilder private var closeButton: some View {
+        let button = Button { dismiss() } label: {
+            Image(systemName: "xmark")
+                .font(.zoomed(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22 * Zoom.shared.scale, height: 22 * Zoom.shared.scale)
+                .background(.quaternary.opacity(0.6), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(dictation.isActive ? "Close" : "Close (Esc)")
+
+        if dictation.isActive {
+            button
+        } else {
+            button.keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private func stopAndInsert() {
+        dictation.stop(then: .insert) { transcript, _ in
+            if transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                dictation.error = .noSpeechDetected
+            } else {
+                details = VoiceDictationController.merge(transcript: transcript, into: details)
+            }
+            editorFocusTrigger += 1
+        }
+    }
+
+    private func submit(start: Bool) {
+        guard start ? canStart : canSave else { return }
+        if dictation.isRecording {
+            dictation.stop(then: start ? .startTask : .saveIdea) { transcript, action in
+                let merged = VoiceDictationController.merge(transcript: transcript, into: details)
+                details = merged
+                if action != .startTask && transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasChanges {
+                    dictation.error = .noSpeechDetected
+                    editorFocusTrigger += 1
+                    return
+                }
+                save(detailsText: merged, start: action == .startTask)
+            }
+            return
+        }
+        save(detailsText: details, start: start)
+    }
+
+    private func save(detailsText: String, start: Bool) {
+        let nextDetails = detailsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalDetails = (card.details ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
+        let edit = TaskEdit(
+            task: card.id,
+            title: trimmedTitle != card.title ? trimmedTitle : nil,
+            details: nextDetails != originalDetails ? .set(nextDetails.isEmpty ? nil : nextDetails) : .unchanged,
+            images: images,
+            approvePlan: approvePlan != (card.approvePlan ?? true) ? approvePlan : nil,
+            model: chosenModel != card.model ? .set(chosenModel) : .unchanged,
+            thinkingLevel: chosenLevel != card.thinkingLevel ? .set(chosenLevel) : .unchanged,
+            start: start
+        )
+        Task {
+            if await model.saveTaskEdit(edit) { dismiss() }
+        }
+    }
+}
+
+/// Pasted screenshots as thumbnails, each with a button to take it back out.
+private struct ScreenshotStrip: View {
+    @Binding var screenshots: [Screenshot]
+
+    var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(screenshots) { screenshot in
@@ -906,11 +1223,7 @@ struct ModelChip: View {
 
     /// "Opus 5.5 · Medium": what it runs on, defaults filled in.
     private var label: String {
-        let selector = model ?? choices.defaults.model
-        let option = choices.option(selector)
-        let name = option?.shortName ?? selector?.split(separator: "/").last.map(String.init) ?? "Default model"
-        guard let level = level ?? choices.defaults.thinkingLevel, option?.thinkingLevels.isEmpty == false else { return name }
-        return "\(name) · \(ModelOption.levelLabel(level))"
+        choices.summary(model: model, level: level)
     }
 }
 

@@ -378,3 +378,13 @@ describe("the overview", () => {
     expect(card.brief).toBe("Review the design doc");
   });
 });
+
+  test("exposes launch model, thinking level, and approvePlan on idea cards", () => {
+    const view = boardOf([
+      task({ id: 1, stage: "idea", model: "openai/gpt-5", thinkingLevel: "high", approvePlan: false }),
+      task({ id: 2, stage: "idea", model: null, thinkingLevel: null, approvePlan: true }),
+    ]);
+    const cards = new Map(view.columns.flatMap((column) => column.cards).map((card) => [card.id, card]));
+    expect(cards.get(1)).toMatchObject({ model: "openai/gpt-5", thinkingLevel: "high", approvePlan: false });
+    expect(cards.get(2)).toMatchObject({ model: null, thinkingLevel: null, approvePlan: true });
+  });

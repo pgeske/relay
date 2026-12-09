@@ -49,6 +49,7 @@ struct BoardWindow: View {
         }
         .sheet(isPresented: $model.composing) { NewTaskSheet().relayTheme(.presented) }
         .sheet(item: $model.editingDependencies) { DependencySheet(card: $0).relayTheme(.presented) }
+        .sheet(item: $model.editingIdea) { EditIdeaSheet(card: $0).relayTheme(.presented) }
         .sheet(item: $model.renamingTask) { RenameTaskSheet(card: $0).relayTheme(.presented) }
         .overlay { ShipCelebration() }
         .alert(model.confirming?.confirm.title ?? "", isPresented: confirmingBinding, presenting: model.confirming) { pending in
@@ -89,7 +90,7 @@ struct BoardWindow: View {
     }
 
     private var hasModalOverlay: Bool {
-        model.composing || model.editingDependencies != nil || model.renamingTask != nil || model.confirming != nil
+        model.composing || model.editingDependencies != nil || model.editingIdea != nil || model.renamingTask != nil || model.confirming != nil
     }
 
     private var subtitle: String {

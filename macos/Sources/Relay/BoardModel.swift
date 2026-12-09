@@ -44,6 +44,7 @@ final class BoardModel {
     /// The New Task sheet is up.
     var composing = false
     var editingDependencies: TaskCard?
+    var editingIdea: TaskCard?
     var renamingTask: TaskCard?
     private(set) var modelChoices: ModelChoices?
     /// Controls on their way to the server, as "<target> <action>".
@@ -123,6 +124,7 @@ final class BoardModel {
     }
     func start() {
         if streamLoop == nil && pollLoop == nil { startStream() }
+        Task { await loadModelChoices() }
     }
 
     /// Forces a full refresh, including GitHub PR data.
@@ -198,6 +200,40 @@ final class BoardModel {
             report(error)
             return false
         }
+    }
+
+    func isEditingTask(_ id: Int) -> Bool {
+        sending.contains("edit-task-\(id)")
+    }
+
+    /// Saves edits to a task (and optionally starts a session on it right away); true on success.
+    func saveTaskEdit(_ edit: TaskEdit) async -> Bool {
+        let key = "edit-task-\(edit.task)"
+        guard !sending.contains(key) else { return false }
+        sending.insert(key)
+        defer { sending.remove(key) }
+        do {
+            let result = try await client.editTask(edit)
+            toast = Toast(message: result.message, failed: !result.ok)
+            if result.ok && edit.start {
+                startedTasks[edit.task] = "Starting…"
+            }
+            if result.ok && !isLive { schedulePoll(after: .milliseconds(300)) }
+            return result.ok
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    /// Quickly updates an idea's launch model and thinking level from its row without opening the full editor.
+    func updateTaskModel(_ id: Int, model chosenModel: String?, thinkingLevel: String?) async {
+        let edit = TaskEdit(
+            task: id,
+            model: .set(chosenModel),
+            thinkingLevel: .set(thinkingLevel)
+        )
+        _ = await saveTaskEdit(edit)
     }
 
     /// Asks omp which models it has each time the New Task sheet opens, so a provider added while
@@ -298,6 +334,7 @@ final class BoardModel {
         started = [:]
         startedTasks = [:]
         removed = []
+        if modelChoices == nil { Task { await loadModelChoices() } }
         let waiting = prsWaitingOnYou + tasksWaitingOnYou
         NSApp.dockTile.badgeLabel = waiting > 0 ? "\(waiting)" : nil
     }
