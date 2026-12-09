@@ -696,6 +696,13 @@ struct NewTaskSheet: View {
     @AppStorage("newTaskThinkingLevel") private var lastLevel = ""
     @State private var dictation = VoiceDictationController()
     @State private var editorFocusTrigger = 0
+    @State private var submitting: SubmitAction?
+    @State private var submitCount = 0
+
+    private enum SubmitAction: Equatable {
+        case start
+        case saveIdea
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -710,37 +717,50 @@ struct NewTaskSheet: View {
                     closeButton
                 }
                 // No title to write: relay names the task from what you say here.
-                DetailsEditor(
-                    text: $details,
-                    placeholder: dictation.isRecording
-                        ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
-                        : "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too.",
-                    focusOnAppear: true,
-                    focusTrigger: editorFocusTrigger,
-                    onSubmit: { submit(start: true) },
-                    onCancel: {
-                        if dictation.isActive {
-                            dictation.cancel()
-                        } else {
-                            dismiss()
+                VStack(alignment: .leading, spacing: 14) {
+                    DetailsEditor(
+                        text: $details,
+                        placeholder: dictation.isRecording
+                            ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
+                            : "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too.",
+                        focusOnAppear: true,
+                        focusTrigger: editorFocusTrigger,
+                        isEditable: !isSubmitting,
+                        onSubmit: { submit(start: true) },
+                        onCancel: {
+                            if dictation.isActive {
+                                dictation.cancel()
+                            } else {
+                                dismiss()
+                            }
+                        }
+                    ) { pasted in
+                        screenshots += pasted
+                    }
+                    .frame(minHeight: 200 * Zoom.shared.scale)
+                    if !screenshots.isEmpty { ScreenshotStrip(screenshots: $screenshots).disabled(isSubmitting) }
+                    options.disabled(isSubmitting)
+                    if let dictationError = dictation.error {
+                        DictationErrorBanner(error: dictationError) {
+                            dictation.error = nil
                         }
                     }
-                ) { pasted in
-                    screenshots += pasted
                 }
-                .frame(minHeight: 200 * Zoom.shared.scale)
-                if !screenshots.isEmpty { ScreenshotStrip(screenshots: $screenshots) }
-                options
-                if let dictationError = dictation.error {
-                    DictationErrorBanner(error: dictationError) {
-                        dictation.error = nil
-                    }
-                }
+                .opacity(isSubmitting ? 0.55 : 1)
+                .allowsHitTesting(!isSubmitting)
+                .animation(.easeOut(duration: 0.18), value: isSubmitting)
             }
             .padding(.horizontal, 28)
             .padding(.top, 24)
             .padding(.bottom, 18)
             Divider()
+                .overlay {
+                    if isSubmitting {
+                        IndeterminateBar(tint: ThemeStore.shared.current.accent)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.18), value: isSubmitting)
             actions
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
@@ -789,37 +809,79 @@ struct NewTaskSheet: View {
     /// Voice dictation on the left, and its two ways in on the right: keep it as an idea, or start it.
     private var actions: some View {
         HStack(spacing: 10) {
-            VoiceDictationControl(dictation: dictation, isDisabled: model.isCreating) {
+            VoiceDictationControl(dictation: dictation, isDisabled: isSubmitting) {
                 stopAndInsert()
             }
             Spacer(minLength: 0)
-            if model.isCreating { ProgressView().controlSize(.small) }
             Button { submit(start: false) } label: {
-                Label("Save as Idea", systemImage: "lightbulb")
-                    .font(.zoomed(.body).weight(.medium))
-                    .padding(.horizontal, 2)
+                HStack(spacing: 6) {
+                    Group {
+                        if isSavingIdea {
+                            Spinner()
+                                .foregroundStyle(ThemeStore.shared.current.accent)
+                        } else {
+                            Image(systemName: "lightbulb")
+                        }
+                    }
+                    .frame(width: 15 * Zoom.shared.scale)
+                    .contentTransition(.symbolEffect(.replace))
+                    Text(isSavingIdea ? "Saving…" : "Save as Idea")
+                }
+                .font(.zoomed(.body).weight(.medium))
+                .padding(.horizontal, 2)
             }
             .buttonStyle(.glass)
             .fixedSize()
-            .disabled(!canSubmit)
-            .help(dictation.isRecording ? "Stop recording, insert text, and save as an idea" : "Keep it in Ideas without starting a session")
+            .disabled(!canSubmit && !isSavingIdea)
+            .allowsHitTesting(!isSavingIdea)
+            .help(
+                isSavingIdea
+                    ? "Saving this task in Ideas…"
+                    : dictation.isRecording
+                        ? "Stop recording, insert text, and save as an idea"
+                        : "Keep it in Ideas without starting a session"
+            )
             Button { submit(start: true) } label: {
                 HStack(spacing: 6) {
-                    Label("Start", systemImage: "play.fill")
+                    Group {
+                        if isStarting {
+                            Spinner()
+                        } else {
+                            Image(systemName: "play.fill")
+                        }
+                    }
+                    .font(.zoomed(.body).weight(.semibold))
+                    .frame(width: 15 * Zoom.shared.scale)
+                    .contentTransition(.symbolEffect(.replace))
+                    Text(isStarting ? "Starting…" : "Start")
                         .font(.zoomed(.body).weight(.semibold))
-                    Text("⌘↩").font(.zoomed(.callout)).opacity(0.65)
+                    if !isStarting {
+                        Text("⌘↩")
+                            .font(.zoomed(.callout))
+                            .opacity(0.65)
+                            .transition(.opacity)
+                    }
                 }
                 .padding(.horizontal, 2)
             }
-            .buttonStyle(StartButtonStyle())
+            .buttonStyle(StartButtonStyle(isLoading: isStarting))
             .fixedSize()
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSubmit)
-            .help(dictation.isRecording ? "Stop recording, insert text, and start a session (⌘↩)" : "Open a session on it now (⌘↩)")
+            .sensoryFeedback(.alignment, trigger: submitCount)
+            .help(
+                isStarting
+                    ? "Starting a session on this task…"
+                    : dictation.isRecording
+                        ? "Stop recording, insert text, and start a session (⌘↩)"
+                        : "Open a session on it now (⌘↩)"
+            )
         }
         .lineLimit(1)
         .controlSize(.large)
         .animation(.easeOut(duration: 0.16), value: dictation.phase)
+        .animation(.smooth(duration: 0.2), value: submitting)
+        .animation(.smooth(duration: 0.2), value: isSubmitting)
     }
 
     /// Only binds Esc when dictation is idle, so pressing Esc while recording discards the recording first.
@@ -849,8 +911,20 @@ struct NewTaskSheet: View {
         }
     }
 
+    private var isSubmitting: Bool {
+        submitting != nil || model.isCreating
+    }
+
+    private var isStarting: Bool {
+        submitting == .start || (model.isCreating && submitting == nil)
+    }
+
+    private var isSavingIdea: Bool {
+        submitting == .saveIdea
+    }
+
     private var canSubmit: Bool {
-        guard !model.isCreating, !dictation.isTranscribing else { return false }
+        guard !isSubmitting, !dictation.isTranscribing else { return false }
         return dictation.isRecording || !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -884,10 +958,16 @@ struct NewTaskSheet: View {
     }
 
     private func createTask(details: String, start: Bool) {
+        submitting = start ? .start : .saveIdea
+        submitCount += 1
         let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
         let task = NewTask(details: details, images: images, approvePlan: approvePlan, start: start, model: chosenModel, thinkingLevel: chosenLevel)
         Task {
-            if await model.create(task) { dismiss() }
+            if await model.create(task) {
+                dismiss()
+            } else {
+                submitting = nil
+            }
         }
     }
 
@@ -908,6 +988,14 @@ struct EditIdeaSheet: View {
     @State private var chosenLevel: String?
     @State private var dictation = VoiceDictationController()
     @State private var editorFocusTrigger = 0
+    @State private var submitting: SubmitAction?
+    @State private var submitCount = 0
+    @FocusState private var titleFocused: Bool
+
+    private enum SubmitAction: Equatable {
+        case start
+        case save
+    }
 
     init(card: TaskCard) {
         self.card = card
@@ -935,19 +1023,26 @@ struct EditIdeaSheet: View {
             || chosenLevel != card.thinkingLevel
     }
 
-    private var isSaving: Bool {
-        model.isEditingTask(card.id)
+    private var isSubmitting: Bool {
+        submitting != nil || model.isEditingTask(card.id)
+    }
+
+    private var isStarting: Bool {
+        submitting == .start || (model.isEditingTask(card.id) && submitting == nil)
+    }
+
+    private var isSavingOnly: Bool {
+        submitting == .save
     }
 
     private var canSave: Bool {
-        guard !isSaving, !dictation.isTranscribing, !trimmedTitle.isEmpty else { return false }
+        guard !isSubmitting, !dictation.isTranscribing, !trimmedTitle.isEmpty else { return false }
         return hasChanges || dictation.isRecording
     }
 
     private var canStart: Bool {
-        !isSaving && !dictation.isTranscribing && !trimmedTitle.isEmpty
+        !isSubmitting && !dictation.isTranscribing && !trimmedTitle.isEmpty
     }
-
     var body: some View {
         let depCount = card.unshippedWaitsOn.count + card.unshippedBlocks.count
         VStack(alignment: .leading, spacing: 0) {
@@ -975,50 +1070,66 @@ struct EditIdeaSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .disabled(isSubmitting)
                         .help("View or edit task dependencies")
                     }
                     closeButton
                 }
 
-                TextField("Title", text: $title)
-                    .font(.zoomed(.title3).weight(.semibold))
-                    .textFieldStyle(.plain)
-                    .onSubmit { editorFocusTrigger += 1 }
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("Title", text: $title)
+                        .font(.zoomed(.title3).weight(.semibold))
+                        .textFieldStyle(.plain)
+                        .focused($titleFocused)
+                        .disabled(isSubmitting)
+                        .onSubmit { editorFocusTrigger += 1 }
 
-                Divider().opacity(0.6)
+                    Divider().opacity(0.6)
 
-                DetailsEditor(
-                    text: $details,
-                    placeholder: dictation.isRecording
-                        ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
-                        : "Add context, links, or instructions for the agent. Paste or drop screenshots here too.",
-                    focusOnAppear: true,
-                    focusTrigger: editorFocusTrigger,
-                    onSubmit: { submit(start: true) },
-                    onCancel: {
-                        if dictation.isActive {
-                            dictation.cancel()
-                        } else {
-                            dismiss()
+                    DetailsEditor(
+                        text: $details,
+                        placeholder: dictation.isRecording
+                            ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
+                            : "Add context, links, or instructions for the agent. Paste or drop screenshots here too.",
+                        focusOnAppear: true,
+                        focusTrigger: editorFocusTrigger,
+                        isEditable: !isSubmitting,
+                        onSubmit: { submit(start: true) },
+                        onCancel: {
+                            if dictation.isActive {
+                                dictation.cancel()
+                            } else {
+                                dismiss()
+                            }
+                        }
+                    ) { pasted in
+                        screenshots += pasted
+                    }
+                    .frame(minHeight: 200 * Zoom.shared.scale)
+
+                    if !screenshots.isEmpty { ScreenshotStrip(screenshots: $screenshots).disabled(isSubmitting) }
+                    options.disabled(isSubmitting)
+                    if let dictationError = dictation.error {
+                        DictationErrorBanner(error: dictationError) {
+                            dictation.error = nil
                         }
                     }
-                ) { pasted in
-                    screenshots += pasted
                 }
-                .frame(minHeight: 200 * Zoom.shared.scale)
-
-                if !screenshots.isEmpty { ScreenshotStrip(screenshots: $screenshots) }
-                options
-                if let dictationError = dictation.error {
-                    DictationErrorBanner(error: dictationError) {
-                        dictation.error = nil
-                    }
-                }
+                .opacity(isSubmitting ? 0.55 : 1)
+                .allowsHitTesting(!isSubmitting)
+                .animation(.easeOut(duration: 0.18), value: isSubmitting)
             }
             .padding(.horizontal, 28)
             .padding(.top, 22)
             .padding(.bottom, 18)
             Divider()
+                .overlay {
+                    if isSubmitting {
+                        IndeterminateBar(tint: ThemeStore.shared.current.accent)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.18), value: isSubmitting)
             actions
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
@@ -1064,37 +1175,79 @@ struct EditIdeaSheet: View {
 
     private var actions: some View {
         HStack(spacing: 10) {
-            VoiceDictationControl(dictation: dictation, isDisabled: isSaving) {
+            VoiceDictationControl(dictation: dictation, isDisabled: isSubmitting) {
                 stopAndInsert()
             }
             Spacer(minLength: 0)
-            if isSaving { ProgressView().controlSize(.small) }
             Button { submit(start: false) } label: {
-                Label("Save", systemImage: "checkmark")
-                    .font(.zoomed(.body).weight(.medium))
-                    .padding(.horizontal, 2)
+                HStack(spacing: 6) {
+                    Group {
+                        if isSavingOnly {
+                            Spinner()
+                                .foregroundStyle(ThemeStore.shared.current.accent)
+                        } else {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .frame(width: 15 * Zoom.shared.scale)
+                    .contentTransition(.symbolEffect(.replace))
+                    Text(isSavingOnly ? "Saving…" : "Save")
+                }
+                .font(.zoomed(.body).weight(.medium))
+                .padding(.horizontal, 2)
             }
             .buttonStyle(.glass)
             .fixedSize()
-            .disabled(!canSave)
-            .help(dictation.isRecording ? "Stop recording, insert text, and save changes" : "Save changes without starting")
+            .disabled(!canSave && !isSavingOnly)
+            .allowsHitTesting(!isSavingOnly)
+            .help(
+                isSavingOnly
+                    ? "Saving changes…"
+                    : dictation.isRecording
+                        ? "Stop recording, insert text, and save changes"
+                        : "Save changes without starting"
+            )
             Button { submit(start: true) } label: {
                 HStack(spacing: 6) {
-                    Label(hasChanges || dictation.isRecording ? "Save & Start" : "Start", systemImage: "play.fill")
+                    Group {
+                        if isStarting {
+                            Spinner()
+                        } else {
+                            Image(systemName: "play.fill")
+                        }
+                    }
+                    .font(.zoomed(.body).weight(.semibold))
+                    .frame(width: 15 * Zoom.shared.scale)
+                    .contentTransition(.symbolEffect(.replace))
+                    Text(isStarting ? "Starting…" : (hasChanges || dictation.isRecording ? "Save & Start" : "Start"))
                         .font(.zoomed(.body).weight(.semibold))
-                    Text("⌘↩").font(.zoomed(.callout)).opacity(0.65)
+                    if !isStarting {
+                        Text("⌘↩")
+                            .font(.zoomed(.callout))
+                            .opacity(0.65)
+                            .transition(.opacity)
+                    }
                 }
                 .padding(.horizontal, 2)
             }
-            .buttonStyle(StartButtonStyle())
+            .buttonStyle(StartButtonStyle(isLoading: isStarting))
             .fixedSize()
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canStart)
-            .help(dictation.isRecording ? "Stop recording, save changes, and start a session (⌘↩)" : "Start a session with this context and model (⌘↩)")
+            .sensoryFeedback(.alignment, trigger: submitCount)
+            .help(
+                isStarting
+                    ? "Starting a session on this idea…"
+                    : dictation.isRecording
+                        ? "Stop recording, save changes, and start a session (⌘↩)"
+                        : "Start a session with this context and model (⌘↩)"
+            )
         }
         .lineLimit(1)
         .controlSize(.large)
         .animation(.easeOut(duration: 0.16), value: dictation.phase)
+        .animation(.smooth(duration: 0.2), value: submitting)
+        .animation(.smooth(duration: 0.2), value: isSubmitting)
     }
 
     @ViewBuilder private var closeButton: some View {
@@ -1146,6 +1299,9 @@ struct EditIdeaSheet: View {
     }
 
     private func save(detailsText: String, start: Bool) {
+        let restoreTitleFocus = titleFocused
+        submitting = start ? .start : .save
+        submitCount += 1
         let nextDetails = detailsText.trimmingCharacters(in: .whitespacesAndNewlines)
         let originalDetails = (card.details ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
@@ -1160,7 +1316,12 @@ struct EditIdeaSheet: View {
             start: start
         )
         Task {
-            if await model.saveTaskEdit(edit) { dismiss() }
+            if await model.saveTaskEdit(edit) {
+                dismiss()
+            } else {
+                submitting = nil
+                if restoreTitleFocus { titleFocused = true }
+            }
         }
     }
 }
@@ -1305,19 +1466,100 @@ private struct ChipToggleStyle: ToggleStyle {
 
 /// The sheet's main button: solid accent color that dims only while it can't be pressed. Glass's
 /// prominent style fades whenever the window isn't the active one, which made Start look disabled.
+/// While `isLoading`, it stays vibrant with a gentle pulse so an in-flight submit reads as active.
 private struct StartButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
+    var isLoading = false
 
     func makeBody(configuration: Configuration) -> some View {
+        StartButtonBody(configuration: configuration, isLoading: isLoading)
+    }
+}
+
+private struct StartButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isLoading: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
         let theme = ThemeStore.shared.current
-        return configuration.label
+        let active = isEnabled || isLoading
+        let pressed = configuration.isPressed && isEnabled
+
+        configuration.label
             .foregroundStyle(theme.accentForeground)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(theme.accent.opacity(configuration.isPressed ? 0.8 : 1), in: .capsule)
-            .shadow(color: theme.accent.opacity(isEnabled ? 0.35 : 0), radius: 6, y: 2)
-            .opacity(isEnabled ? 1 : 0.4)
+            .background {
+                if isLoading && !reduceMotion {
+                    Capsule()
+                        .fill(theme.accent)
+                        .phaseAnimator([1.0, 0.8]) { capsule, opacity in
+                            capsule.opacity(opacity)
+                        } animation: { _ in
+                            .easeInOut(duration: 0.85)
+                        }
+                } else {
+                    Capsule()
+                        .fill(theme.accent.opacity(pressed ? 0.82 : hovering && isEnabled ? 0.92 : 1))
+                }
+            }
+            .shadow(color: theme.accent.opacity(active ? 0.35 : 0), radius: isLoading ? 8 : 6, y: 2)
+            .opacity(active ? 1 : 0.4)
+            .scaleEffect(pressed ? 0.97 : 1)
             .contentShape(.capsule)
+            .onHover { hovering = $0 }
+            .pointerStyle(isEnabled ? .link : nil)
+            .animation(.easeOut(duration: 0.14), value: hovering)
+            .animation(.easeOut(duration: 0.16), value: active)
+            .animation(.spring(duration: 0.2, bounce: 0.35), value: pressed)
+    }
+}
+
+/// A thin, sweeping accent bar laid over the sheet's divider while a submission is in flight.
+private struct IndeterminateBar: View {
+    let tint: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var startDate = Date.now
+
+    var body: some View {
+        if reduceMotion {
+            Rectangle()
+                .fill(tint.opacity(0.65))
+                .frame(height: 2)
+        } else {
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let barWidth = max(80, width * 0.32)
+                TimelineView(.animation) { context in
+                    let period = 1.15
+                    let raw = max(0, context.date.timeIntervalSince(startDate))
+                        .truncatingRemainder(dividingBy: period) / period
+                    let progress = raw < 0.5 ? 2 * raw * raw : 1 - pow(-2 * raw + 2, 2) / 2
+                    let x = -barWidth + (width + barWidth) * progress
+
+                    ZStack(alignment: .leading) {
+                        Rectangle()
+                            .fill(tint.opacity(0.18))
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [tint.opacity(0.1), tint, tint.opacity(0.1)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: barWidth)
+                            .offset(x: x)
+                    }
+                    .clipped()
+                }
+            }
+            .frame(height: 2)
+        }
     }
 }
 
@@ -1346,6 +1588,7 @@ struct RenameTaskSheet: View {
             TextField("Task title", text: $title)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
+                .disabled(saving)
                 .onSubmit(save)
             Text("Once you set a title here, relay won't auto-rename this task.")
                 .font(.zoomed(.caption))
@@ -1354,10 +1597,15 @@ struct RenameTaskSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
-                    .buttonStyle(StartButtonStyle())
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(saving || trimmed.isEmpty)
+                Button(action: save) {
+                    HStack(spacing: 6) {
+                        if saving { Spinner() }
+                        Text(saving ? "Saving…" : "Save")
+                    }
+                }
+                .buttonStyle(StartButtonStyle(isLoading: saving))
+                .keyboardShortcut(.defaultAction)
+                .disabled(saving || trimmed.isEmpty)
             }
         }
         .font(.zoomed(.body))
@@ -1370,9 +1618,12 @@ struct RenameTaskSheet: View {
         guard !saving, !trimmed.isEmpty else { return }
         saving = true
         Task {
-            let ok = await model.renameTask(card.id, to: trimmed)
-            saving = false
-            if ok { dismiss() }
+            if await model.renameTask(card.id, to: trimmed) {
+                dismiss()
+            } else {
+                saving = false
+                focused = true
+            }
         }
     }
 }

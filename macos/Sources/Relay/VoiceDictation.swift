@@ -767,8 +767,9 @@ struct VoiceDictationControl: View {
             .keyboardShortcut(.cancelAction)
             .help("Cancel transcription (Esc)")
 
-            ProgressView()
-                .controlSize(.small)
+            Spinner()
+                .font(.zoomed(.callout).weight(.medium))
+                .foregroundStyle(ThemeStore.shared.current.accent)
 
             Text(action.statusLabel)
                 .font(.zoomed(.callout).weight(.medium))
