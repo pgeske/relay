@@ -42,6 +42,8 @@
 	<string>Relay uses the microphone to dictate messages and for live voice calls with your agent.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Relay lets you attach photos from your library to messages.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Relay connects to your computers running relay on your local network.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>SymbolsNerdFont-Regular.ttf</string>

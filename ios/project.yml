@@ -63,6 +63,7 @@ targets:
           - audio
         NSCameraUsageDescription: Relay uses the camera to scan pairing QR codes and attach photos to tasks and messages.
         NSPhotoLibraryUsageDescription: Relay lets you attach photos from your library to messages.
+        NSLocalNetworkUsageDescription: Relay connects to your computers running relay on your local network.
         CFBundleURLTypes:
           - CFBundleURLName: com.pgeske.relay.pair
             CFBundleURLSchemes:

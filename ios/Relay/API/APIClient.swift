@@ -16,7 +16,7 @@ struct APIError: LocalizedError, Sendable {
         if let urlError = error as? URLError {
             switch urlError.code {
             case .cannotConnectToHost, .cannotFindHost:
-                return "Can't reach this computer. Is relay running and is Tailscale connected?"
+                return "Can't reach this computer. Check that relay is running and you're on the same Wi-Fi or Tailscale."
             case .timedOut:
                 return "The server took too long to respond."
             case .notConnectedToInternet, .networkConnectionLost:
