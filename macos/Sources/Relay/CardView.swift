@@ -601,6 +601,28 @@ struct StepButton: View {
     }
 }
 
+/// Quiet button matched to `StepButton`'s height, corner radius, and font — for secondary actions
+/// sitting beside the primary step (like Not Yet beside Ship It, or Edit beside Start).
+struct SecondaryActionButton: View {
+    let title: String
+    let symbol: String
+    var sending = false
+    var help = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if sending { Spinner() } else { Image(systemName: symbol) }
+                Text(title)
+            }
+        }
+        .buttonStyle(SecondaryStepButtonStyle())
+        .disabled(sending)
+        .help(help)
+    }
+}
+
 /// A step beside the way forward, like Not Yet beside Ship It: as tall as it, but quiet and only as
 /// wide as its label.
 struct SecondaryStepButton: View {
@@ -609,35 +631,52 @@ struct SecondaryStepButton: View {
     var onAction: (() -> Void)? = nil
 
     @Environment(BoardModel.self) private var model
+
+    var body: some View {
+        SecondaryActionButton(
+            title: step.label,
+            symbol: step.symbol,
+            sending: model.isSending(step, on: target),
+            help: step.hint
+        ) {
+            onAction?()
+            model.request(step, on: target)
+        }
+    }
+}
+
+private struct SecondaryStepButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SecondaryStepButtonBody(configuration: configuration)
+    }
+}
+
+private struct SecondaryStepButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+
+    @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     var body: some View {
-        let sending = model.isSending(step, on: target)
+        let theme = ThemeStore.shared.current
         let shape = RoundedRectangle(cornerRadius: StepMetrics.radius, style: .continuous)
-        Button {
-            onAction?()
-            model.request(step, on: target)
-        } label: {
-            HStack(spacing: 5) {
-                if sending { Spinner() } else { Image(systemName: step.symbol) }
-                Text(step.label)
-            }
+        let pressed = configuration.isPressed
+        let fill = (pressed || (hovering && isEnabled)) ? theme.hoverFill : theme.subtleSurface
+        configuration.label
             .font(StepMetrics.font)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(minHeight: StepMetrics.height)
-            .foregroundStyle(.primary.opacity(0.8))
-            .background(shape.fill(hovering ? ThemeStore.shared.current.hoverFill : ThemeStore.shared.current.subtleSurface))
-            .overlay(shape.strokeBorder(ThemeStore.shared.current.cardBorder, lineWidth: 1))
+            .foregroundStyle(.primary.opacity(isEnabled ? (hovering ? 0.95 : 0.8) : 0.5))
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(theme.cardBorder, lineWidth: 1))
             .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .pointerStyle(.link)
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .disabled(sending)
-        .help(step.hint)
+            .scaleEffect(pressed ? 0.97 : 1)
+            .onHover { hovering = $0 }
+            .pointerStyle(isEnabled ? .link : nil)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(.spring(duration: 0.2, bounce: 0.4), value: pressed)
     }
 }
 

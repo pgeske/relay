@@ -511,16 +511,16 @@ struct TaskDetailsPopover: View {
             .scrollBounceBehavior(.basedOnSize)
             if !card.steps.isEmpty || card.running != nil || card.isIdea {
                 Divider()
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     if card.isIdea {
-                        Button {
+                        SecondaryActionButton(
+                            title: "Edit",
+                            symbol: "square.and.pencil",
+                            help: "Edit title, context, and model before starting"
+                        ) {
                             isPresented = false
                             model.editingIdea = card
-                        } label: {
-                            Label("Edit…", systemImage: "square.and.pencil")
                         }
-                        .buttonStyle(.glass)
-                        .help("Edit title, context, and model before starting")
                     }
                     TaskStepSlot(card: card) { isPresented = false }
                 }
