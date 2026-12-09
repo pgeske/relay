@@ -593,9 +593,9 @@ private struct OverviewRow: View {
 }
 
 /// Shared sizing for task row action pills and the running badge that replaces them, so stacked
-/// rows line up down the right edge and transitions between idle, sending, and running don't jump.
+/// action buttons line up down both edges while longer transient running labels still expand via `minWidth`.
 @MainActor private enum RowActionMetrics {
-    static var minWidth: CGFloat { 84 * Zoom.shared.scale + 22 * Zoom.shared.spacingScale }
+    static var minWidth: CGFloat { 88 * Zoom.shared.scale + 24 * Zoom.shared.spacingScale }
     static var height: CGFloat { 26 * Zoom.shared.scale }
 }
 

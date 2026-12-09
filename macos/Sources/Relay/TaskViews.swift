@@ -343,6 +343,7 @@ struct RowMenuButton<Items: View>: View {
         .pointerStyle(.link)
         .animation(.easeOut(duration: 0.12), value: hovering)
         .help("More actions")
+        .accessibilityLabel("More actions")
     }
 }
 
@@ -619,6 +620,7 @@ struct DoneRow: View {
                     .help("Shipped \(ago)")
             }
             RowMenuButton { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
+                .padding(.vertical, -5 * zoom)
                 .opacity(hovering || showingDetails ? 1 : 0)
                 .allowsHitTesting(hovering || showingDetails)
                 .animation(.easeOut(duration: 0.12), value: hovering || showingDetails)
