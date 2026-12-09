@@ -477,18 +477,18 @@ private struct OverviewRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(alignment: .center, spacing: 8 * space) {
-                HStack(spacing: 2) {
-                    DetailsButton(card: card, rowHovering: hovering, showingDetails: $showingDetails)
-                    CardMenu { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
+            HStack(alignment: .center, spacing: 6 * space) {
+                HStack(spacing: 2 * space) {
+                    DetailsButton(card: card, showingDetails: $showingDetails)
+                    RowMenuButton { TaskMenuItems(card: card, onShowDetails: { showingDetails = true }) }
                 }
-                .padding(.trailing, 6 * zoom)
                 .opacity(showSecondaryControls ? 1 : 0)
                 .allowsHitTesting(showSecondaryControls)
                 .animation(.easeOut(duration: 0.12), value: showSecondaryControls)
                 actionSlot
             }
         }
+        .frame(minHeight: RowActionMetrics.height)
         .padding(.horizontal, 8 * space)
         .padding(.vertical, 5 * space)
         .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
@@ -508,10 +508,7 @@ private struct OverviewRow: View {
 
     @ViewBuilder private var actionSlot: some View {
         if let running = card.running {
-            Text(running)
-                .font(.zoomed(.caption))
-                .foregroundStyle(Color.boardPurple)
-                .fixedSize()
+            RowRunningBadge(text: running)
         } else if let step = card.steps.first {
             let sending = model.isSending(step, on: .task(card.id))
             if step.action == "approve-plan", let plan = card.plan {
@@ -595,8 +592,15 @@ private struct OverviewRow: View {
     }
 }
 
+/// Shared sizing for task row action pills and the running badge that replaces them, so stacked
+/// rows line up down the right edge and transitions between idle, sending, and running don't jump.
+@MainActor private enum RowActionMetrics {
+    static var minWidth: CGFloat { 84 * Zoom.shared.scale + 22 * Zoom.shared.spacingScale }
+    static var height: CGFloat { 26 * Zoom.shared.scale }
+}
+
 /// Generous, vertically-centered pill button for a task row's primary next step so it's easy to
-/// click without accidentally clicking the surrounding row.
+/// click without accidentally clicking the surrounding row, with a uniform width across all actions.
 private struct RowActionButton: View {
     let title: String
     let symbol: String
@@ -605,12 +609,9 @@ private struct RowActionButton: View {
     let help: String
     let action: () -> Void
 
-    @State private var hovering = false
-
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
-        let activeHover = hovering && !sending
         Button {
             guard !sending else { return }
             action()
@@ -624,27 +625,92 @@ private struct RowActionButton: View {
                     }
                 }
                 .font(.zoomed(size: 10, weight: .semibold))
+                .frame(width: 12 * zoom, alignment: .center)
                 Text(title)
                     .font(.zoomed(.subheadline).weight(.semibold))
+                    .lineLimit(1)
             }
+        }
+        .buttonStyle(RowActionButtonStyle(tint: tint, sending: sending))
+        .fixedSize()
+        .help(help)
+    }
+}
+
+private struct RowActionButtonStyle: ButtonStyle {
+    let tint: Color
+    let sending: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        RowActionButtonBody(configuration: configuration, tint: tint, sending: sending)
+    }
+}
+
+private struct RowActionButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let tint: Color
+    let sending: Bool
+
+    @State private var hovering = false
+
+    var body: some View {
+        let space = Zoom.shared.spacingScale
+        let activeHover = hovering && !sending
+        let activePress = configuration.isPressed && !sending
+        let wash = activePress ? 0.28 : activeHover ? 0.22 : 0.13
+        let borderOpacity = activePress ? 0.55 : activeHover ? 0.45 : 0.25
+        configuration.label
             .foregroundStyle(tint)
-            .padding(.horizontal, 11 * space)
-            .padding(.vertical, 5 * space)
-            .frame(minHeight: 26 * zoom)
-            .background(tint.opacity(activeHover ? 0.22 : 0.13), in: .capsule)
+            .padding(.horizontal, 10 * space)
+            .frame(minWidth: RowActionMetrics.minWidth, minHeight: RowActionMetrics.height)
+            .background(tint.opacity(wash), in: .capsule)
             .overlay {
                 Capsule()
-                    .strokeBorder(tint.opacity(activeHover ? 0.45 : 0.25), lineWidth: 1)
+                    .strokeBorder(tint.opacity(borderOpacity), lineWidth: 1)
             }
             .opacity(sending ? 0.65 : 1)
             .contentShape(.capsule)
+            .scaleEffect(activePress ? 0.97 : 1)
+            .onHover { hovering = $0 }
+            .pointerStyle(sending ? nil : .link)
+            .animation(.easeOut(duration: 0.12), value: activeHover)
+            .animation(.spring(duration: 0.2, bounce: 0.4), value: activePress)
+    }
+}
+
+/// Breathing pill matching `RowActionButton`'s geometry while an action is running on a task row.
+private struct RowRunningBadge: View {
+    let text: String
+
+    var body: some View {
+        let zoom = Zoom.shared.scale
+        let space = Zoom.shared.spacingScale
+        HStack(spacing: 5 * space) {
+            Spinner()
+                .font(.zoomed(size: 10, weight: .semibold))
+                .frame(width: 12 * zoom, alignment: .center)
+            Text(text)
+                .font(.zoomed(.subheadline).weight(.semibold))
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(Color.boardPurple)
+        .padding(.horizontal, 10 * space)
+        .frame(minWidth: RowActionMetrics.minWidth, minHeight: RowActionMetrics.height)
+        .background {
+            Capsule()
+                .fill(Color.boardPurple)
+                .phaseAnimator([0.1, 0.2]) { fill, opacity in
+                    fill.opacity(opacity)
+                } animation: { _ in
+                    .easeInOut(duration: 0.9)
+                }
+        }
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.boardPurple.opacity(0.3), lineWidth: 1)
+        }
         .fixedSize()
-        .onHover { hovering = $0 }
-        .pointerStyle(sending ? nil : .link)
-        .animation(.easeOut(duration: 0.12), value: activeHover)
-        .help(help)
+        .help("The session is on it")
     }
 }
 
