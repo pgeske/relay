@@ -41,6 +41,8 @@ struct InputImage: Encodable, Sendable {
 struct APIClient: Sendable {
     let host: Host
     let session: URLSession
+    /// Long-lived session for SSE streams so they aren't cut off by request/resource timeouts.
+    let streamSession: URLSession
 
     /// Short enough that an asleep or offline host shows as offline promptly.
     private static let listTimeout: TimeInterval = 10
@@ -54,6 +56,18 @@ struct APIClient: Sendable {
         configuration.waitsForConnectivity = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: configuration)
+
+        let streamConfiguration = URLSessionConfiguration.default
+        streamConfiguration.timeoutIntervalForRequest = 60 * 60
+        streamConfiguration.timeoutIntervalForResource = 60 * 60 * 24 * 7
+        streamConfiguration.waitsForConnectivity = false
+        streamConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.streamSession = URLSession(configuration: streamConfiguration)
+    }
+
+    func invalidate() {
+        session.invalidateAndCancel()
+        streamSession.invalidateAndCancel()
     }
 
     // MARK: - Endpoints

@@ -40,11 +40,18 @@ test("the board's endpoints need relay's token", async () => {
   expect((await review({ authorization: "Bearer not-the-token" })).status).toBe(401);
 });
 
-test("and reject DNS-rebound Host headers on loopback, whatever the token", async () => {
-  const rebound = { host: `evil.example:${port}`, authorization: `Bearer ${loadToken()}` };
-  expect(await review(rebound)).toEqual({ status: 403, body: { error: "the board only answers local, LAN, or Tailscale requests" } });
-  expect((await call("GET", "/api/board", rebound)).status).toBe(403);
-  expect((await call("GET", "/api/board/events", rebound)).status).toBe(403);
+test("and reject DNS-rebound Host headers, whatever the token", async () => {
+  const token = `Bearer ${loadToken()}`;
+  for (const badHost of [`evil.example:${port}`, `10.attacker.example:${port}`, `192.168.attacker.example:${port}`]) {
+    const rebound = { host: badHost, authorization: token };
+    expect(await review(rebound)).toEqual({ status: 403, body: { error: "the board only answers local, LAN, or Tailscale requests" } });
+    expect((await call("GET", "/api/board", rebound)).status).toBe(403);
+    expect((await call("GET", "/api/board/events", rebound)).status).toBe(403);
+  }
+  for (const goodHost of [`127.0.0.1:${port}`, `[::1]:${port}`, `100.64.0.5:${port}`, `192.168.1.5:${port}`, `my-mac.ts.net:${port}`]) {
+    const res = await review({ host: goodHost, authorization: token });
+    expect(res.status).toBe(404);
+  }
 });
 
 test("with the token, an action reaches the board", async () => {

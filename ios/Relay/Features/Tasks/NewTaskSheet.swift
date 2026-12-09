@@ -74,7 +74,16 @@ struct NewTaskSheet: View {
             }
             .task {
                 await workspace.loadModelsIfNeeded()
+                if let choices = workspace.modelChoices,
+                   let selected = selectedModel,
+                   choices.option(selected) == nil {
+                    selectedModel = nil
+                    selectedThinking = nil
+                }
                 editorFocused = true
+            }
+            .onDisappear {
+                voice.cancel()
             }
             .onChange(of: photoItems) { _, items in
                 guard !items.isEmpty else { return }
@@ -106,6 +115,11 @@ struct NewTaskSheet: View {
                             .font(.caption)
                             .foregroundStyle(theme.secondaryText)
                     }
+                } else if let voiceError = voice.errorMessage {
+                    Text(voiceError)
+                        .font(.caption)
+                        .foregroundStyle(theme.error)
+                        .lineLimit(1)
                 }
             }
 
@@ -384,6 +398,10 @@ struct NewTaskSheet: View {
     }
 
     private func submit(start: Bool) async {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+
         if voice.state == .recording {
             if let transcript = await voice.stopAndTranscribe(), !transcript.isEmpty {
                 if !details.isEmpty && !details.hasSuffix(" ") && !details.hasSuffix("\n") {
@@ -395,10 +413,6 @@ struct NewTaskSheet: View {
 
         let trimmed = details.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-
-        isSubmitting = true
-        defer { isSubmitting = false }
-
         AppConfig.approvePlanDefault = approvePlan
         AppConfig.lastTaskModel = selectedModel
         AppConfig.lastTaskThinking = selectedThinking

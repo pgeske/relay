@@ -140,11 +140,14 @@ final class HostWorkspace {
 
     func stop() {
         started = false
+        onToast = nil
+        onOpenChat = nil
         boardStreamTask?.cancel()
         boardStreamTask = nil
         sessionsPollTask?.cancel()
         sessionsPollTask = nil
         isBoardLive = false
+        api.invalidate()
     }
 
     func foregrounded() {
@@ -192,7 +195,9 @@ final class HostWorkspace {
                         try? await Task.sleep(for: .seconds(15))
                         continue
                     }
-                    self.boardError = APIError.describe(error)
+                    if (error as? URLError)?.code != .timedOut {
+                        self.boardError = APIError.describe(error)
+                    }
                 }
                 try? await Task.sleep(for: .seconds(retrySeconds))
                 retrySeconds = min(retrySeconds * 2, 15)

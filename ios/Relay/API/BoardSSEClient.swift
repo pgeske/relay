@@ -9,7 +9,7 @@ struct BoardSSEClient: Sendable {
             let task = Task {
                 do {
                     let request = try api.boardEventsRequest()
-                    let (bytes, response) = try await api.session.bytes(for: request)
+                    let (bytes, response) = try await api.streamSession.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else {
                         throw APIError(message: "No response from the server.", statusCode: nil)
                     }

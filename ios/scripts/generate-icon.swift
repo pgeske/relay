@@ -123,7 +123,7 @@ func drawSpark(_ ctx: CGContext, center: CGPoint, radius: CGFloat, topHex: UInt3
 let size: CGFloat = 1024
 guard let ctx = CGContext(
     data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8, bytesPerRow: 0,
-    space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
 ) else {
     fputs("generate-icon: couldn't create CGContext\n", stderr)
     exit(1)

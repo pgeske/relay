@@ -91,11 +91,13 @@ final class AppModel {
             return
         }
         let next = HostWorkspace(host: host)
-        next.onToast = { [weak self] message, isError in
-            self?.showToast(message, isError: isError)
+        next.onToast = { [weak self, weak next] message, isError in
+            guard let self, let next, self.workspace === next else { return }
+            self.showToast(message, isError: isError)
         }
-        next.onOpenChat = { [weak self] session in
-            self?.pushChat(session)
+        next.onOpenChat = { [weak self, weak next] session in
+            guard let self, let next, self.workspace === next else { return }
+            self.pushChat(session)
         }
         workspace = next
     }

@@ -80,6 +80,14 @@ final class VoiceController {
         }
     }
 
+    /// Stops recording without transcribing (used when dismissing a sheet mid-recording).
+    func cancel() {
+        guard state == .recording else { return }
+        _ = recorder.stop()
+        level = 0
+        state = .idle
+    }
+
     static func requestMicrophonePermission() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
         case .granted:
