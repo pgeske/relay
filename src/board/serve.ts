@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -35,19 +36,51 @@ const MAX_ACTION_BODY_BYTES = 4096;
 const REOPEN_TIMEOUT_MS = 30_000;
 const READY_SETTLE_MS = 800;
 
-/**
- * The board's endpoints type into your sessions, so on top of the phone token they only answer this
- * computer: the request must come from loopback and name localhost, which also stops a page that
- * rebinds its domain to 127.0.0.1 from talking to them.
- */
-export function isLocalRequest(req: IncomingMessage): boolean {
-  const address = req.socket.remoteAddress ?? "";
-  const loopback = address === "::1" || /^(::ffff:)?127\./.test(address);
-  const host = (req.headers.host ?? "").replace(/:\d+$/, "");
-  return loopback && (host === "localhost" || host === "127.0.0.1" || host === "[::1]");
+/** Allows loopback, RFC1918 LAN, Tailscale CGNAT (100.64.0.0/10), and private/link-local IPv6. */
+export function isAllowedAddress(address: string | undefined): boolean {
+  if (!address) return false;
+  // IPv4 clients arrive as ::ffff:a.b.c.d over a dual-stack listener.
+  const ip = address.startsWith("::ffff:") ? address.slice(7) : address;
+  if (ip === "::1") return true;
+  if (/^127\./.test(ip)) return true;
+  if (/^10\./.test(ip)) return true;
+  if (/^192\.168\./.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+  // 100.64.0.0/10 — Tailscale's address range.
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true;
+  // Private/link-local IPv6 (Tailscale uses fd7a:... inside fc00::/7).
+  if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true;
+  return false;
 }
 
-export type BoardActionResult = { status: number; message: string; silent?: boolean; openedSession?: boolean };
+/** Strips any trailing `:port` and IPv6 brackets from an HTTP Host header. */
+function parseHostHeader(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().toLowerCase();
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    return end === -1 ? trimmed : trimmed.slice(1, end);
+  }
+  return trimmed.replace(/:\d+$/, "");
+}
+
+function isAllowedHostHeader(raw: string | undefined): boolean {
+  const host = parseHostHeader(raw);
+  if (!host) return false;
+  if (isIP(host) !== 0) return isAllowedAddress(host);
+  return host === "localhost" || host.endsWith(".local") || host.endsWith(".ts.net");
+}
+
+/**
+ * The board's endpoints type into your sessions, so on top of the bearer token they only answer
+ * private LAN, Tailscale, and loopback addresses, and reject DNS-rebound external Host headers
+ * (like a web page rebinding evil.example or 10.attacker.example to a local/LAN address).
+ */
+export function isAllowedBoardRequest(req: IncomingMessage): boolean {
+  return isAllowedAddress(req.socket.remoteAddress) && isAllowedHostHeader(req.headers.host);
+}
+
+export type BoardActionResult = { status: number; message: string; silent?: boolean; openedSession?: boolean; paneId?: string; task?: number };
 
 export interface ReviewPromptOptions {
   /** True when relay triggered the review proactively rather than a manual click on the board. */
@@ -346,26 +379,31 @@ export interface ShowSessionOptions {
 /** Shows a session in your terminal: switches relay to its tab, or reopens it in a new one. */
 export async function showSession(
   sessionFile: string,
-  live: { windowId: string; sessionName?: string } | null,
+  live: { paneId?: string; windowId: string; sessionName?: string } | null,
   name: string,
   options: ShowSessionOptions = {},
 ): Promise<BoardActionResult> {
   let tmuxSession: string | undefined;
+  let paneId: string | undefined;
   if (live) {
     await (options.selectWindow ?? selectWindow)(live.windowId);
     tmuxSession = live.sessionName;
+    paneId = live.paneId;
   } else {
-    tmuxSession = (await (options.reopen ?? reopen)(sessionFile, true)).sessionName;
+    const reopened = await (options.reopen ?? reopen)(sessionFile, true);
+    tmuxSession = reopened.sessionName;
+    paneId = reopened.paneId;
   }
+  const paneField = paneId ? { paneId } : {};
   const base = live ? `Switched relay to "${name}"` : `Reopened "${name}" in a new relay tab`;
-  if (options.focusTerminal === false) return { status: 200, message: base, silent: true, openedSession: true };
+  if (options.focusTerminal === false) return { status: 200, message: base, silent: true, openedSession: true, ...paneField };
   // The tab already switched, so a terminal we can't raise only costs you an app switch.
   const raised = await (options.bringToFront ?? bringRelayTerminalToFront)(tmuxSession).catch((error) => {
     console.error(`relay board: couldn't bring the terminal forward: ${error}`);
     return false;
   });
   const message = raised ? base : `${base} — switch to your terminal; if Relay isn't open there, run \`relay\` to attach`;
-  return { status: 200, message, silent: raised, openedSession: true };
+  return { status: 200, message, silent: raised, openedSession: true, ...paneField };
 }
 
 /**
@@ -418,7 +456,7 @@ export async function runBoardAction(action: string, prRef: string, options: { f
   try {
     if (action === "open") {
       const pane = live.get(owner.sessionFile);
-      return await showSession(owner.sessionFile, pane ? { windowId: pane.windowId, sessionName: pane.sessionName } : null, name, options);
+      return await showSession(owner.sessionFile, pane ? { paneId: pane.paneId, windowId: pane.windowId, sessionName: pane.sessionName } : null, name, options);
     }
     if (action === "refresh") {
       if (card.live?.status === "working") {

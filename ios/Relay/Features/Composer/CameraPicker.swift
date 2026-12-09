@@ -5,6 +5,10 @@ import UIKit
 struct CameraPicker: UIViewControllerRepresentable {
     let onPick: (UIImage) -> Void
 
+    static var isAvailable: Bool {
+        UIImagePickerController.isSourceTypeAvailable(.camera)
+    }
+
     @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> UIImagePickerController {

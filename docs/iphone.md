@@ -1,30 +1,43 @@
 # iPhone app
 
-The full reference for the Relay iPhone app and the phone server behind it. The [README](../README.md) has the short version; building the app is in [`ios/README.md`](../ios/README.md).
+Reference for the **Relay iPhone app** and the server behind it. For the short overview see [`README.md`](../README.md); for Xcode build steps see [`ios/README.md`](../ios/README.md).
 
-## Pairing
+## Multi-host setup & pairing
 
-1. On each computer, start the phone server in the background (it starts at login and restarts if it crashes):
+Relay supports pairing as many computers as you like—for example a work Mac, a personal laptop, and a Linux home lab. The iPhone app keeps each host isolated: tap the host pill in the top-left corner of any tab to switch between hosts cleanly, without mixing tasks, PRs, or sessions.
+
+1. On each computer, start the background server (starts at login and restarts automatically):
 
    ```sh
    relay server install
    ```
 
-2. Run `relay pair` and scan the QR code with the iPhone Camera app. Relay adds the computer as a host. Add as many computers as you like; the app groups sessions by host.
+2. Run `relay pair` and scan the QR code either with Relay's built-in **Scan Pairing QR Code** camera or the iPhone Camera app.
 
-The server listens on port 7878 (`RELAY_PORT` to change), only answers loopback, private LAN, and Tailscale addresses, and requires the bearer token stored in `~/.config/relay/token`. `relay pair` prefers the computer's Tailscale address so the phone can reach it away from home.
+The server listens on port `7878` (`RELAY_PORT` to override), accepts connections only from loopback, private LAN, and Tailscale addresses, and requires the bearer token in `~/.config/relay/token` for every API call (including Tasks, Pull Requests, Sessions, and Live Voice). `relay pair` automatically prefers the machine's Tailscale address so your phone can reach it away from home.
 
-The background server starts outside any terminal, so on startup it asks your login shell (`$SHELL -l -i`) for its environment and gives that to every agent tab, whether the server starts relay's tmux or relay is already running: agents see what you export in `~/.zshenv`, `~/.zprofile`, `~/.zshrc` and the like, as in a terminal. The shell starts from only what a terminal would hand it (`HOME`, `USER`, `PATH`, the locale), and that result replaces tmux's whole global environment, so variables from wherever the server itself was started (an agent tab, a test sandbox's `XDG_DATA_HOME`) never reach the tabs. While it asks, `RELAY_RESOLVING_ENVIRONMENT=1` is set, so your rc files can skip slow steps. Restart the server (`relay server install`) after changing those files.
+### Login shell environment
+
+Because the background server starts outside an interactive terminal, on startup it asks your login shell (`$SHELL -l -i`) for its environment and applies it to tmux's global environment so agent tabs see exports from `~/.zshenv`, `~/.zprofile`, `~/.zshrc`, etc. While resolving, `RELAY_RESOLVING_ENVIRONMENT=1` is set so shell startup scripts can skip slow interactive steps. Run `relay server install` again after changing shell startup files.
+
+## What works from iPhone
+
+- **Tasks:** Full workstream view, **Needs you** / **To bump** filters, plan review & approval, **Ship It** / **Not Yet**, task creation with voice dictation & screenshots, rename, dependencies, block/unblock, and untracked session tracking.
+- **Pull Requests:** All PR lanes with lane filters, status rows, inline **Fix CI**, clickable Markdown write-ups for agent reviews & CI fixes, Slack ask links, and one-tap next-step buttons.
+- **Sessions & Chat:** Live SSE conversation streaming, Markdown, thinking/tool call inspection, `ask` interactive choice panels, photo/camera attachments, model & thinking-level switching, and on-device Parakeet dictation.
+- **Seamless session handoff:** Tapping any task's or PR's chat opens its live session right inside the iPhone app—or automatically reopens a closed session on the host and jumps straight into chat without stealing focus on the Mac's desktop terminal.
 
 ## Live voice (Mac only)
 
-Voice calls are an early, Mac-only feature and are **off by default**. Turn them on with `relay voice on` (and off again with `relay voice off`); until then the phone shows no call button for that computer.
+Live voice calls are an optional, Mac-only feature that is **off by default**. Enable it with `relay voice on` (disable with `relay voice off`); when off, the phone hides the call button for that host.
 
-The waveform button in a chat (shown when the message box is empty) starts a voice call with that session's agent. It reuses omp's own `/live` mode. That mode always talks through the Mac's default microphone and speakers, so during a call relay points those at two [BlackHole](https://existential.audio/blackhole/) loopback devices and streams the audio to and from the phone. When the call ends, relay ends `/live` and switches the devices back. That also happens when the phone stops answering for 15 seconds (app killed, network lost) and when the server stops; a server that was killed mid-call cleans up when it next starts. A Mac runs one call at a time: starting a new call hangs up the old one first. One-time setup:
+When enabled, tapping the waveform button in an empty chat composer starts a live audio call backed by omp's `/live` mode. During a call, Relay temporarily routes macOS default audio through two [BlackHole](https://existential.audio/blackhole/) loopback devices and streams 24 kHz PCM over WebSocket, restoring your devices automatically when you hang up or disconnect.
+
+One-time Mac setup:
 
 ```sh
 brew install ffmpeg sox switchaudio-osx
 brew install --cask blackhole-2ch blackhole-16ch   # then: sudo killall coreaudiod
 ```
 
-The first call makes macOS ask whether relay may use the microphone; click Allow on the Mac. macOS asks again after relay updates. Your omp needs a ChatGPT (Codex) login, as `/live` does on the Mac.
+The first call prompts macOS for microphone access for `relay`; click Allow. `omp` also needs a ChatGPT (Codex) sign-in for `/live`.

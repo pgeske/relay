@@ -188,7 +188,7 @@ async function completeTask(id: number): Promise<string> {
  * task's model and thinking level when it names them, linked to the task as soon as it knows its
  * session file, then handed the task.
  */
-async function startTask(task: Task): Promise<string> {
+async function startTask(task: Task): Promise<{ message: string; paneId: string }> {
   const cwd = task.cwd && existsSync(task.cwd) ? task.cwd : homedir();
   const { paneId, sessionFile } = await openAgentTab(cwd, modelArgs(task.model, task.thinkingLevel));
   const at = new Date().toISOString();
@@ -206,7 +206,7 @@ async function startTask(task: Task): Promise<string> {
   // Without its session file, the board can't follow it: the session links itself.
   const prompt = sessionFile ? startPrompt(task) : `${startPrompt(task)}\n\nFirst, run \`relay task link ${task.id}\` so the board follows this session.`;
   await pasteText(paneId, prompt);
-  return `Started ${taskRef(task.id)} in a new relay tab`;
+  return { message: `Started ${taskRef(task.id)} in a new relay tab`, paneId };
 }
 
 function isTaskAction(action: string): action is TaskAction {
@@ -314,12 +314,12 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
       db.close();
     }
 
-    if (action === "start") return { status: 200, message: await startTask(task) };
+    if (action === "start") return { status: 200, ...(await startTask(task)) };
     if (action === "resume") {
       const session = taskSession(id, await liveSessions(), false);
       return session
         ? await showSession(session.sessionFile, session.live, session.name, { focusTerminal: target.focusTerminal })
-        : { status: 200, message: await startTask(task) };
+        : { status: 200, ...(await startTask(task)) };
     }
     if (action === "ship" || action === "done") return { status: 200, message: await completeTask(id) };
     const session = taskSession(id, await liveSessions(), action === "approve-plan" || action === "refresh" || action === "bump");
@@ -441,9 +441,9 @@ export async function createTaskFromBoard(request: NewTaskRequest): Promise<Boar
   void nameTask(task.id, written, title);
   if (!request.start) return { status: 200, message: `Saved ${taskRef(task.id)} in Ideas`, task: task.id };
   try {
-    const message = await startTask(task);
+    const started = await startTask(task);
     notifyBoardChanged();
-    return { status: 200, message, task: task.id };
+    return { status: 200, ...started, task: task.id };
   } catch (error) {
     // The task stays as an idea, so Start can try again.
     const why = error instanceof Error ? error.message : String(error);
@@ -527,9 +527,9 @@ export async function editTaskFromBoard(request: TaskEditRequest): Promise<Board
   }
 
   try {
-    const message = await startTask(updated);
+    const started = await startTask(updated);
     notifyBoardChanged();
-    return { status: 200, message };
+    return { status: 200, ...started };
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     return { status: error instanceof ActionError ? error.status : 500, message: `Saved ${taskRef(updated.id)}, but couldn't start it: ${why}` };

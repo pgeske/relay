@@ -1,26 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import type { IncomingMessage } from "node:http";
 import { approvalState } from "./lanes.ts";
-import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isLocalRequest, readActionBody, reviewPrompt, runBoardAction, showSession } from "./serve.ts";
+import { addressFeedbackPrompt, askApprovalPrompt, bumpPrompt, fixCiPrompt, isAllowedBoardRequest, readActionBody, reviewPrompt, runBoardAction, showSession } from "./serve.ts";
 import type { ApprovalAsk } from "./store.ts";
 
 function request(remoteAddress: string, host: string): IncomingMessage {
   return { socket: { remoteAddress }, headers: { host } } as unknown as IncomingMessage;
 }
 
-test("this computer reaches the board", () => {
-  expect(isLocalRequest(request("127.0.0.1", "localhost:7878"))).toBe(true);
-  expect(isLocalRequest(request("::ffff:127.0.0.1", "127.0.0.1:7878"))).toBe(true);
-  expect(isLocalRequest(request("::1", "[::1]:7878"))).toBe(true);
+test("this computer, LAN, and Tailscale reach the board", () => {
+  expect(isAllowedBoardRequest(request("127.0.0.1", "localhost:7878"))).toBe(true);
+  expect(isAllowedBoardRequest(request("::ffff:127.0.0.1", "127.0.0.1:7878"))).toBe(true);
+  expect(isAllowedBoardRequest(request("::1", "[::1]:7878"))).toBe(true);
+  expect(isAllowedBoardRequest(request("192.168.1.20", "192.168.1.10:7878"))).toBe(true);
+  expect(isAllowedBoardRequest(request("100.101.102.103", "my-mac.tail1234.ts.net:7878"))).toBe(true);
+  expect(isAllowedBoardRequest(request("fd7a:115c:a1e0::1", "[fd7a:115c:a1e0::2]:7878"))).toBe(true);
 });
 
-test("other machines don't, even on the LAN or Tailscale", () => {
-  expect(isLocalRequest(request("192.168.1.20", "localhost:7878"))).toBe(false);
-  expect(isLocalRequest(request("100.101.102.103", "localhost:7878"))).toBe(false);
-});
-
-test("a page on another site that rebinds its domain to 127.0.0.1 doesn't either", () => {
-  expect(isLocalRequest(request("127.0.0.1", "evil.example:7878"))).toBe(false);
+test("public addresses and DNS-rebound loopback requests are refused", () => {
+  expect(isAllowedBoardRequest(request("203.0.113.5", "localhost:7878"))).toBe(false);
+  expect(isAllowedBoardRequest(request("127.0.0.1", "evil.example:7878"))).toBe(false);
 });
 
 test("an action the board doesn't have is refused", async () => {
@@ -189,6 +188,7 @@ describe("showSession", () => {
       message: 'Reopened "Fix cache" in a new relay tab — switch to your terminal; if Relay isn\'t open there, run `relay` to attach',
       silent: false,
       openedSession: true,
+      paneId: "%2",
     });
   });
 

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
-import { isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
+import { isAllowedAddress, isAllowedBoardRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
 import { createTaskFromBoard, editTaskFromBoard, parseNewTask, parseTaskEdit, readJsonBody, runTaskAction, type NewTaskRequest, type TaskEditRequest } from "../board/taskServe.ts";
 import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
@@ -78,23 +78,6 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
     "Content-Length": Buffer.byteLength(payload),
   });
   res.end(payload);
-}
-
-function isAllowedAddress(address: string | undefined): boolean {
-  if (!address) return false;
-  // IPv4 clients arrive as ::ffff:a.b.c.d over a dual-stack listener.
-  const ip = address.startsWith("::ffff:") ? address.slice(7) : address;
-  if (ip === "::1") return true;
-  if (/^127\./.test(ip)) return true;
-  if (/^10\./.test(ip)) return true;
-  if (/^192\.168\./.test(ip)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
-  // 100.64.0.0/10 — Tailscale's address range.
-  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true;
-  // Private/link-local IPv6 (Tailscale uses fd7a:... inside fc00::/7).
-  if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true;
-  if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true;
-  return false;
 }
 
 function isAuthorized(req: IncomingMessage): boolean {
@@ -326,6 +309,8 @@ function actionPayload(result: BoardActionResult): Record<string, unknown> {
     message: result.message,
     ...(result.silent === undefined ? {} : { silent: result.silent }),
     ...(result.openedSession ? { openedSession: true } : {}),
+    ...(result.paneId ? { paneId: result.paneId } : {}),
+    ...(result.task === undefined ? {} : { task: result.task }),
   };
 }
 
@@ -512,9 +497,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     sendJson(res, 404, { error: "not found" });
     return;
   }
-  // The board's controls type into your sessions, so its endpoints answer only this computer, besides needing the token.
-  if (segments[1] === "board" && !isLocalRequest(req)) {
-    sendJson(res, 403, { error: "the board only answers this computer" });
+  // On loopback, reject DNS-rebound Host headers on top of the bearer token and private-network check.
+  if (segments[1] === "board" && !isAllowedBoardRequest(req)) {
+    sendJson(res, 403, { error: "the board only answers local, LAN, or Tailscale requests" });
     return;
   }
   if (!isAuthorized(req)) {

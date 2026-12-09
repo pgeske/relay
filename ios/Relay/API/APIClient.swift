@@ -16,7 +16,7 @@ struct APIError: LocalizedError, Sendable {
         if let urlError = error as? URLError {
             switch urlError.code {
             case .cannotConnectToHost, .cannotFindHost:
-                return "Can't reach this computer. Is relay running and is Tailscale connected?"
+                return "Can't reach this computer. Check that relay is running and you're on the same Wi-Fi or Tailscale."
             case .timedOut:
                 return "The server took too long to respond."
             case .notConnectedToInternet, .networkConnectionLost:
@@ -39,23 +39,48 @@ struct InputImage: Encodable, Sendable {
 /// Talks to one host's relay server. Every request carries the bearer token;
 /// the base URL may be plain HTTP over Tailscale.
 struct APIClient: Sendable {
+    /// Owns the underlying URLSessions and finishes/invalidates them only after
+    /// the last copy of `APIClient` (across workspaces, chat stores, and sheets) is gone.
+    private final class SessionPool: Sendable {
+        let session: URLSession
+        let streamSession: URLSession
+
+        init() {
+            let configuration = URLSessionConfiguration.default
+            configuration.timeoutIntervalForRequest = 120
+            configuration.timeoutIntervalForResource = 600
+            configuration.waitsForConnectivity = false
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.session = URLSession(configuration: configuration)
+
+            // The server sends SSE pings every 15s: 45s idle timeout detects silent drops
+            // (e.g. Mac went to sleep) while the 7-day resource timeout keeps healthy streams open.
+            let streamConfiguration = URLSessionConfiguration.default
+            streamConfiguration.timeoutIntervalForRequest = 45
+            streamConfiguration.timeoutIntervalForResource = 60 * 60 * 24 * 7
+            streamConfiguration.waitsForConnectivity = false
+            streamConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.streamSession = URLSession(configuration: streamConfiguration)
+        }
+
+        deinit {
+            session.finishTasksAndInvalidate()
+            streamSession.finishTasksAndInvalidate()
+        }
+    }
+
     let host: Host
-    let session: URLSession
+    private let pool: SessionPool
+    var session: URLSession { pool.session }
+    var streamSession: URLSession { pool.streamSession }
 
     /// Short enough that an asleep or offline host shows as offline promptly.
     private static let listTimeout: TimeInterval = 10
 
     init(host: Host) {
         self.host = host
-
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 120
-        configuration.timeoutIntervalForResource = 600
-        configuration.waitsForConnectivity = false
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.session = URLSession(configuration: configuration)
+        self.pool = SessionPool()
     }
-
     // MARK: - Endpoints
 
     func health() async throws -> HealthResponse {
@@ -141,8 +166,103 @@ struct APIClient: Sendable {
     }
 
     func fetchModels() async throws -> [ModelOption] {
-        let response: ModelsResponse = try await send(try request(path: "/api/models"))
-        return response.models
+        try await fetchModelChoices().models
+    }
+
+    func fetchModelChoices() async throws -> ModelChoices {
+        try await send(try request(path: "/api/models", timeout: Self.listTimeout))
+    }
+
+    // MARK: - Board (Tasks & Pull Requests)
+
+    func fetchBoard(localOnly: Bool = false) async throws -> Board {
+        let query = localOnly ? [URLQueryItem(name: "local", value: "1")] : []
+        return try await send(
+            try request(path: "/api/board", query: query),
+            decoder: BoardDecoder.make()
+        )
+    }
+
+    func boardEventsRequest() throws -> URLRequest {
+        var request = try request(path: "/api/board/events")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        return request
+    }
+
+    func performBoardAction(
+        _ action: String,
+        on target: ActionTarget,
+        plan: String? = nil,
+        prerequisite: Int? = nil,
+        title: String? = nil,
+        focusTerminal: Bool = false
+    ) async throws -> BoardActionResponse {
+        let path: String
+        let body: Data
+        switch target {
+        case .pr(let ref):
+            struct PRBody: Encodable {
+                let pr: String
+                let focusTerminal: Bool
+            }
+            path = "/api/board/actions/\(Self.encoded(action))"
+            body = try JSONEncoder().encode(PRBody(pr: ref, focusTerminal: focusTerminal))
+        case .task(let id):
+            struct TaskBody: Encodable {
+                let task: Int
+                let plan: String?
+                let prerequisite: Int?
+                let title: String?
+                let focusTerminal: Bool
+            }
+            path = "/api/board/tasks/actions/\(Self.encoded(action))"
+            body = try JSONEncoder().encode(
+                TaskBody(task: id, plan: plan, prerequisite: prerequisite, title: title, focusTerminal: focusTerminal)
+            )
+        case .session(let file):
+            struct SessionBody: Encodable {
+                let session: String
+                let focusTerminal: Bool
+            }
+            path = "/api/board/tasks/actions/\(Self.encoded(action))"
+            body = try JSONEncoder().encode(SessionBody(session: file, focusTerminal: focusTerminal))
+        }
+        return try await sendBoardAction(path: path, body: body)
+    }
+
+    func createTask(_ payload: NewTaskPayload) async throws -> BoardActionResponse {
+        let body = try JSONEncoder().encode(payload)
+        return try await sendBoardAction(path: "/api/board/tasks", body: body)
+    }
+
+    private func sendBoardAction(path: String, body: Data) async throws -> BoardActionResponse {
+        struct Reply: Decodable {
+            let message: String?
+            let error: String?
+            let silent: Bool?
+            let openedSession: Bool?
+            let paneId: String?
+            let task: Int?
+        }
+        try Task.checkCancellation()
+        let req = try request(path: path, method: "POST", body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError(message: "No response from the server.", statusCode: nil)
+        }
+        let reply = try? JSONDecoder().decode(Reply.self, from: data)
+        let ok = (200..<300).contains(http.statusCode)
+        let message = reply?.message ?? reply?.error ?? (ok ? "Done." : "Server error (\(http.statusCode)).")
+        return BoardActionResponse(
+            ok: ok,
+            status: http.statusCode,
+            message: message,
+            silent: reply?.silent ?? false,
+            openedSession: reply?.openedSession ?? false,
+            paneId: reply?.paneId,
+            task: reply?.task
+        )
     }
 
     /// Switches the session's model and/or thinking level; pass nil to leave one unchanged.
@@ -226,12 +346,12 @@ struct APIClient: Sendable {
         return request
     }
 
-    private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
+    private func send<T: Decodable>(_ request: URLRequest, decoder: JSONDecoder = JSONDecoder()) async throws -> T {
         try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
         try Self.validate(data: data, response: response)
         do {
-            return try JSONDecoder().decode(T.self, from: data)
+            return try decoder.decode(T.self, from: data)
         } catch {
             throw APIError(message: "Unexpected response from the server.", statusCode: Self.statusCode(of: response))
         }

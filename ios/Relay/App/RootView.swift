@@ -1,234 +1,320 @@
 import SwiftUI
 
 struct RootView: View {
+    @AppStorage(ThemePreference.storageKey) private var themeID = RelayThemeID.default.rawValue
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = AppModel()
-    @AppStorage(ThemePreference.storageKey) private var themeID = CatppuccinFlavor.default.rawValue
 
     private var theme: AppTheme {
-        AppTheme(flavor: CatppuccinFlavor(rawValue: themeID) ?? .default)
+        AppTheme(id: RelayThemeID.resolve(themeID))
     }
 
     var body: some View {
-        NavigationStack {
-            content
+        ZStack(alignment: .bottom) {
+            Group {
+                if let workspace = model.workspace {
+                    MainTabShell(model: model, workspace: workspace)
+                } else {
+                    OnboardingView(model: model)
+                }
+            }
+
+            if let toast = model.toast {
+                ToastBanner(toast: toast) {
+                    model.dismissToast()
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, model.workspace == nil ? 20 : 62)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.toast)
         .appTheme(theme)
-        .sheet(isPresented: $model.isShowingSessions) {
-            SessionsView(model: model)
-                .banners(model)
-                .appTheme(theme)
-        }
-        .sheet(isPresented: $model.isShowingSettings) {
-            SettingsView(model: model)
-                .banners(model)
-                .appTheme(theme)
-        }
-        .banners(model)
         .onOpenURL { url in
             model.handlePairingLink(url)
         }
         .task {
-            await model.start()
+            model.launch()
         }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if model.hosts.isEmpty {
-            NoHostsView {
-                model.isShowingSettings = true
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                model.foregrounded()
             }
-        } else if let session = model.currentSession {
-            ChatScreen(session: session, model: model)
-                .id("\(session.hostID)/\(session.session.id)-\(model.configRevision)")
-        } else if model.didFinishLaunching {
-            NoSessionView(
-                model: model,
-                onRetry: { Task { await model.retry() } },
-                onSettings: { model.isShowingSettings = true }
-            )
-            // A host that was asleep or unreachable at launch may come back, or the phone's
-            // network may only just have connected; keep checking so its sessions open on
-            // their own instead of needing Refresh.
-            .task {
-                while (try? await Task.sleep(for: .seconds(3))) != nil {
-                    await model.retry(reportErrors: false)
+        }
+        .sheet(isPresented: $model.isShowingHostSwitcher) {
+            HostSwitcherSheet(model: model)
+                .appTheme(theme)
+        }
+        .sheet(isPresented: $model.isShowingSettings) {
+            SettingsView(model: model)
+                .appTheme(theme)
+        }
+        .sheet(isPresented: $model.isShowingQRScanner) {
+            QRScannerSheet { code in
+                if let url = URL(string: code), model.handlePairingLink(url) {
+                    return true
                 }
+                model.showToast("Not a Relay pairing QR code. Run `relay pair` on your computer.", isError: true)
+                return false
             }
-        } else {
-            ProgressView("Connecting…")
-                .tint(theme.accent)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.background)
+            .appTheme(theme)
+        }
+        .sheet(isPresented: $model.isShowingNewTask) {
+            if let workspace = model.workspace {
+                NewTaskSheet(workspace: workspace)
+                    .appTheme(theme)
+            }
+        }
+        .alert(
+            model.workspace?.confirming?.confirm.title ?? "",
+            isPresented: confirmingBinding,
+            presenting: model.workspace?.confirming
+        ) { pending in
+            if pending.confirm.destructive {
+                Button(pending.confirm.button, role: .destructive) {
+                    model.workspace?.confirmPending(pending)
+                }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button(pending.confirm.button) {
+                    model.workspace?.confirmPending(pending)
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        } message: { pending in
+            Text(pending.confirm.message)
         }
     }
-}
 
-private extension View {
-    /// Shows the model's banner over this view. Sheets install it too, since they
-    /// would otherwise cover the root's banner.
-    func banners(_ model: AppModel) -> some View {
-        modifier(BannerOverlay(model: model))
+    private var confirmingBinding: Binding<Bool> {
+        Binding(
+            get: { model.workspace?.confirming != nil },
+            set: { if !$0 { model.workspace?.confirming = nil } }
+        )
     }
 }
 
-private struct BannerOverlay: ViewModifier {
-    let model: AppModel
+private struct MainTabShell: View {
+    @Bindable var model: AppModel
+    var workspace: HostWorkspace
 
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .top) {
-                if let banner = model.banner {
-                    BannerView(banner: banner)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .task(id: banner.id) {
-                            try? await Task.sleep(for: .seconds(4))
-                            if model.banner?.id == banner.id {
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    model.banner = nil
-                                }
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        TabView(selection: $model.selectedTab) {
+            NavigationStack(path: $model.tasksPath) {
+                TasksTabView(model: model, workspace: workspace)
+                    .navigationDestination(for: TasksRoute.self) { route in
+                        switch route {
+                        case .detail(let taskID):
+                            TaskDetailView(taskID: taskID, workspace: workspace) { linkedID in
+                                model.tasksPath.append(.detail(linkedID))
                             }
+                        case .chat(let session):
+                            ChatScreen(
+                                session: session,
+                                api: workspace.api,
+                                hostName: workspace.host.name,
+                                onError: { model.showToast($0, isError: true) },
+                                onSessionClosed: {
+                                    if !model.tasksPath.isEmpty { model.tasksPath.removeLast() }
+                                }
+                            )
                         }
-                }
-            }
-            .animation(.snappy(duration: 0.25), value: model.banner)
-    }
-}
-
-private struct BannerView: View {
-    let banner: Banner
-
-    @Environment(\.appTheme) private var theme
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: banner.kind == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.footnote)
-            Text(banner.message)
-                .font(.footnote)
-                .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(theme.errorForeground)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(banner.kind == .success ? theme.connected : theme.error, in: RoundedRectangle(cornerRadius: 12))
-        .shadow(color: theme.palette.crust.opacity(0.25), radius: 8, y: 2)
-    }
-}
-
-/// Shown before any host is set up.
-private struct NoHostsView: View {
-    let onAddManually: () -> Void
-
-    @Environment(\.appTheme) private var theme
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-
-            Image(systemName: "qrcode.viewfinder")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(theme.tertiaryText)
-                .padding(.bottom, 4)
-
-            Text("Pair a computer")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(theme.primaryText)
-
-            Text("Run `relay pair` on your computer and scan the code with the Camera app, or add a host manually.")
-                .font(.subheadline)
-                .foregroundStyle(theme.secondaryText)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-
-            Button(action: onAddManually) {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                    Text("Add host manually")
-                        .fontWeight(.semibold)
-                }
-                .frame(maxWidth: 260)
-                .padding(.vertical, 12)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding(.top, 8)
-
-            Spacer()
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.background)
-        .toolbarBackground(theme.secondaryBackground, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-    }
-}
-
-/// Shown when no host has a tmux window running `omp`.
-private struct NoSessionView: View {
-    let model: AppModel
-    let onRetry: () -> Void
-    let onSettings: () -> Void
-
-    @Environment(\.appTheme) private var theme
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Spacer()
-
-            Image(systemName: "bubble.left.and.text.bubble.right")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(theme.tertiaryText)
-                .padding(.bottom, 4)
-
-            Text("No sessions yet")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(theme.primaryText)
-
-            Text("Start a coding session on your computer, or create one here.")
-                .font(.subheadline)
-                .foregroundStyle(theme.secondaryText)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-
-            NewSessionButton(model: model) {
-                HStack(spacing: 8) {
-                    if model.isCreatingSession {
-                        ProgressView()
-                            .tint(theme.accentForeground)
-                    } else {
-                        Image(systemName: "plus")
                     }
-                    Text("New session")
-                        .fontWeight(.semibold)
-                }
-                .frame(maxWidth: 260)
-                .padding(.vertical, 12)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(model.isCreatingSession)
-            .padding(.top, 8)
-
-            Button("Refresh", action: onRetry)
-                .font(.footnote)
-                .foregroundStyle(theme.secondaryText)
-
-            Button(action: onSettings) {
-                Label("Hosts and settings", systemImage: "gearshape")
-                    .font(.footnote)
+            .tabItem {
+                Label("Tasks", systemImage: "checklist")
             }
-            .foregroundStyle(theme.secondaryText)
+            .badge(workspace.tasksWaitingOnYou)
+            .tag(AppTab.tasks)
 
-            Spacer()
+            NavigationStack(path: $model.prsPath) {
+                PullRequestsTabView(model: model, workspace: workspace)
+                    .navigationDestination(for: Session.self) { session in
+                        ChatScreen(
+                            session: session,
+                            api: workspace.api,
+                            hostName: workspace.host.name,
+                            onError: { model.showToast($0, isError: true) },
+                            onSessionClosed: {
+                                if !model.prsPath.isEmpty { model.prsPath.removeLast() }
+                            }
+                        )
+                    }
+            }
+            .tabItem {
+                Label("PRs", systemImage: "arrow.triangle.pull")
+            }
+            .badge(workspace.prsWaitingOnYou)
+            .tag(AppTab.pullRequests)
+
+            NavigationStack(path: $model.sessionsPath) {
+                SessionsTabView(model: model, workspace: workspace)
+                    .navigationDestination(for: Session.self) { session in
+                        ChatScreen(
+                            session: session,
+                            api: workspace.api,
+                            hostName: workspace.host.name,
+                            onError: { model.showToast($0, isError: true) },
+                            onSessionClosed: {
+                                if !model.sessionsPath.isEmpty { model.sessionsPath.removeLast() }
+                            }
+                        )
+                    }
+            }
+            .tabItem {
+                Label("Sessions", systemImage: "terminal")
+            }
+            .badge(workspace.activeSessionsBadge)
+            .tag(AppTab.sessions)
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.background)
-        .toolbarBackground(theme.secondaryBackground, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
+        .tint(theme.accent)
+        .toolbarBackground(theme.secondaryBackground, for: .tabBar)
+    }
+}
+
+private struct OnboardingView: View {
+    let model: AppModel
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Spacer()
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hex: 0x1A1E32), Color(hex: 0x0B0D18)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 96, height: 96)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        )
+                        .shadow(color: theme.accent.opacity(0.28), radius: 22, y: 10)
+
+                    Image(systemName: "checklist.checked")
+                        .font(.system(size: 40, weight: .semibold))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [Color(hex: 0x38BDF8), Color(hex: 0x34D399)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                }
+
+                VStack(spacing: 8) {
+                    Text("Welcome to Relay")
+                        .font(.title2.bold())
+                        .foregroundStyle(theme.primaryText)
+
+                    Text("Drive your coding agents, approve plans, and track pull requests from your phone.")
+                        .font(.subheadline)
+                        .foregroundStyle(theme.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 300)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    stepRow("1", text: "On your computer, run `relay server install`")
+                    stepRow("2", text: "Run `relay pair` to show a QR code")
+                    stepRow("3", text: "Scan it here — add as many hosts as you like")
+                }
+                .padding(16)
+                .frame(maxWidth: 330, alignment: .leading)
+                .background(theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(theme.separator, lineWidth: 1)
+                )
+
+                VStack(spacing: 12) {
+                    Button {
+                        model.isShowingQRScanner = true
+                    } label: {
+                        Label("Scan Pairing QR Code", systemImage: "qrcode.viewfinder")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
+
+                    Button {
+                        model.isShowingSettings = true
+                    } label: {
+                        Text("Add Host Manually")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: 330)
+
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.background.ignoresSafeArea())
+        }
+    }
+
+    private func stepRow(_ number: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(number)
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(theme.accentForeground)
+                .frame(width: 22, height: 22)
+                .background(theme.accent, in: Circle())
+            Text(.init(text))
+                .font(.subheadline)
+                .foregroundStyle(theme.primaryText)
+        }
+    }
+}
+
+private struct ToastBanner: View {
+    let toast: AppToast
+    let onDismiss: () -> Void
+
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(toast.isError ? theme.error : theme.green)
+
+            Text(toast.message)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(theme.primaryText)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+
+            Spacer(minLength: 4)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.bold())
+                    .foregroundStyle(theme.tertiaryText)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(toast.isError ? theme.error.opacity(0.45) : theme.separator, lineWidth: 1)
+        )
+        .shadow(color: theme.shadowColor, radius: 12, y: 4)
     }
 }

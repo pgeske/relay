@@ -245,6 +245,7 @@ export interface AgeView {
 export interface SessionView {
   title: string;
   state: "open" | "working" | "closed";
+  paneId: string | null;
   /** It's on one of the board's requests, which the card's row or `running` says. */
   busy: boolean;
   open: ActionView;
@@ -523,7 +524,7 @@ function sessionParts(
     confirm: null,
     stalled: false,
   };
-  return { session: { title: owner.title.replace(PRIVATE_USE, "").trim() || "Untitled session", state, busy: busy !== null, open }, steps };
+  return { session: { title: owner.title.replace(PRIVATE_USE, "").trim() || "Untitled session", state, paneId: owner.live?.paneId ?? null, busy: busy !== null, open }, steps };
 }
 
 function ageView(pr: PullRequest, idleDays: number, stale: boolean, now: Date): AgeView {

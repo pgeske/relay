@@ -268,6 +268,10 @@ struct ModelOption: Decodable, Identifiable, Hashable, Sendable {
     let thinkingLevels: [String]
 
     var id: String { selector }
+
+    var shortName: String {
+        name.hasPrefix("Claude ") ? String(name.dropFirst("Claude ".count)) : name
+    }
 }
 
 struct ModelsResponse: Decodable, Sendable {

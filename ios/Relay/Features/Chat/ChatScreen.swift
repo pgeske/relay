@@ -1,57 +1,52 @@
 import SwiftUI
 
+/// Live native chat view for one omp session on the active host.
+/// Supports streaming markdown, tool calls, `ask` interactive panels, image attachments,
+/// model/thinking switcher, on-device FluidAudio dictation, and Live Voice calls.
 struct ChatScreen: View {
-    private let session: HostedSession
-    private let model: AppModel
+    private let session: Session
+    private let api: APIClient
+    private let hostName: String
+    private let onError: (String) -> Void
+    private let onSessionClosed: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appTheme) private var theme
     @State private var chat: ChatStore
 
-    init(session: HostedSession, model: AppModel) {
+    init(
+        session: Session,
+        api: APIClient,
+        hostName: String,
+        onError: @escaping (String) -> Void,
+        onSessionClosed: @escaping () -> Void
+    ) {
         self.session = session
-        self.model = model
-        _chat = State(initialValue: ChatStore(session: session.session, api: session.api))
-    }
-
-    /// Shown in the header only when there are several hosts to tell apart.
-    private var hostName: String? {
-        guard model.hosts.count > 1 else { return nil }
-        return model.hosts.first { $0.id == session.hostID }?.name
+        self.api = api
+        self.hostName = hostName
+        self.onError = onError
+        self.onSessionClosed = onSessionClosed
+        _chat = State(initialValue: ChatStore(session: session, api: api))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            MessageListView(store: chat, api: session.api)
+            MessageListView(store: chat, api: api)
             // While omp shows its ask dialog, keystrokes go to the dialog, not the message box.
             if let ask = chat.pendingAsk {
                 AskPanel(chat: chat, call: ask)
             } else {
                 ComposerView(chat: chat) { message in
-                    model.showError(message)
+                    onError(message)
                 }
             }
         }
-        // Fill behind the keyboard too; otherwise the window's black shows around its rounded top.
         .background(theme.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbarBackground(theme.secondaryBackground, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                HStack(spacing: 14) {
-                    Button {
-                        model.isShowingSessions = true
-                    } label: {
-                        Image(systemName: "sidebar.left")
-                    }
-                    Button {
-                        model.isShowingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-            }
             ToolbarItem(placement: .principal) {
                 ChatHeader(
                     title: chat.info.displayTitle,
@@ -60,7 +55,7 @@ struct ChatScreen: View {
                     connection: chat.connection
                 )
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await chat.startNewConversation() }
                 } label: {
@@ -73,10 +68,6 @@ struct ChatScreen: View {
                 }
                 .disabled(chat.isStartingNewConversation)
                 .accessibilityLabel("New conversation in this session")
-                NewSessionButton(model: model) {
-                    Image(systemName: "plus")
-                }
-                .disabled(model.isCreatingSession)
             }
         }
         .task {
@@ -92,12 +83,12 @@ struct ChatScreen: View {
         }
         .onChange(of: chat.errorMessage) { _, message in
             guard let message else { return }
-            model.showError(message)
+            onError(message)
             chat.errorMessage = nil
         }
         .onChange(of: chat.connection) { _, connection in
             if connection == .disconnected {
-                model.handleSessionClosed(session.id)
+                onSessionClosed()
             }
         }
     }
@@ -105,7 +96,7 @@ struct ChatScreen: View {
 
 private struct ChatHeader: View {
     let title: String
-    let hostName: String?
+    let hostName: String
     let working: Bool
     let connection: ConnectionState
 
@@ -114,35 +105,37 @@ private struct ChatHeader: View {
     var body: some View {
         VStack(spacing: 1) {
             Text(sessionTitle: title, textStyle: .headline)
-                .font(.headline)
                 .foregroundStyle(theme.primaryText)
                 .lineLimit(1)
-                .truncationMode(.tail)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if working {
                     ProgressView()
-                        .controlSize(.mini)
+                        .scaleEffect(0.6)
+                        .frame(width: 10, height: 10)
                         .tint(theme.working)
                 } else {
                     Circle()
                         .fill(connectionColor)
-                        .frame(width: 5, height: 5)
+                        .frame(width: 6, height: 6)
                 }
+
                 Text(statusLine)
                     .font(.caption2)
                     .foregroundStyle(theme.secondaryText)
             }
         }
-        .frame(maxWidth: 210)
+        .frame(maxWidth: 230)
     }
 
     private var statusLine: String {
-        var parts = working ? ["Working…", connection.label] : [connection.label]
-        if let hostName {
-            parts.append(hostName)
+        let state: String = switch connection {
+        case .connected: working ? "Working" : "Connected"
+        case .connecting: "Connecting…"
+        case .reconnecting: "Reconnecting…"
+        case .disconnected: "Closed"
         }
-        return parts.joined(separator: " · ")
+        return "\(hostName) · \(state)"
     }
 
     private var connectionColor: Color {
