@@ -148,10 +148,13 @@ struct DependencySheet: View {
         sending = true
         Task {
             defer { sending = false }
-            if await model.changeDependency(on: card.id, prerequisite: prerequisite, adding: adding) {
+            switch await model.changeDependency(on: card.id, prerequisite: prerequisite, adding: adding) {
+            case .succeeded:
                 dismiss()
-            } else {
-                error = model.toast?.message
+            case .busy:
+                break
+            case .failed(let message):
+                error = message
             }
         }
     }

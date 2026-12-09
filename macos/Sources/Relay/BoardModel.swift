@@ -1,12 +1,17 @@
 import AppKit
 import Observation
 
-struct Toast: Identifiable, Equatable {
+/// A failure from a user-triggered action, shown briefly until dismissed.
+struct ActionErrorNotice: Identifiable, Equatable {
     let id = UUID()
     var message: String
-    var failed: Bool
-    /// Its icon when it went well; a checkmark unless something deserves its own.
-    var symbol = "checkmark.circle.fill"
+}
+
+/// Outcome of a sheet mutation: succeeded, ignored because already in flight, or failed with a message.
+enum SubmitOutcome: Equatable {
+    case succeeded
+    case busy
+    case failed(String)
 }
 
 /// A task just shipped, celebrated with a chime and confetti; each shipment starts a new burst.
@@ -33,7 +38,7 @@ final class BoardModel {
     private(set) var isRefreshing = false
     /// True while connected to the server's live SSE stream.
     private(set) var isLive = false
-    var toast: Toast?
+    var actionError: ActionErrorNotice?
     /// The task just shipped, while its confetti falls.
     var shipment: Shipment?
     var confirming: PendingAction? {
@@ -158,47 +163,50 @@ final class BoardModel {
         Task { await run(pending.action, on: pending.target) }
     }
 
-    /// Sends the New Task sheet's task; true once the server took it.
-    func create(_ task: NewTask) async -> Bool {
+    /// Sends the New Task sheet's task. If the sheet is dismissed before a failure arrives, surfaces it on the main window.
+    func create(_ task: NewTask) async -> SubmitOutcome {
         let key = "new-task"
-        guard !sending.contains(key) else { return false }
+        guard !sending.contains(key) else { return .busy }
         sending.insert(key)
         defer { sending.remove(key) }
         do {
             let result = try await client.create(task)
-            toast = Toast(message: result.message, failed: !result.ok)
-            if result.ok && !isLive { schedulePoll(after: .milliseconds(300)) }
-            return result.ok
+            if result.ok {
+                if !isLive { schedulePoll(after: .milliseconds(300)) }
+                return .succeeded
+            }
+            return sheetFailure(result.message, sheetOpen: composing)
         } catch {
-            report(error)
-            return false
+            return sheetFailure(errorMessage(for: error), sheetOpen: composing)
         }
     }
 
     var isCreating: Bool { sending.contains("new-task") }
 
-    func changeDependency(on task: Int, prerequisite: Int, adding: Bool) async -> Bool {
+    func changeDependency(on task: Int, prerequisite: Int, adding: Bool) async -> SubmitOutcome {
         do {
             let action = adding ? "add-dependency" : "remove-dependency"
             let result = try await client.perform(action, on: .task(task), prerequisite: prerequisite)
-            toast = Toast(message: result.message, failed: !result.ok)
-            if result.ok && !isLive { refreshNow() }
-            return result.ok
+            if result.ok {
+                if !isLive { refreshNow() }
+                return .succeeded
+            }
+            return sheetFailure(result.message, sheetOpen: editingDependencies?.id == task)
         } catch {
-            report(error)
-            return false
+            return sheetFailure(errorMessage(for: error), sheetOpen: editingDependencies?.id == task)
         }
     }
 
-    func renameTask(_ id: Int, to title: String) async -> Bool {
+    func renameTask(_ id: Int, to title: String) async -> SubmitOutcome {
         do {
             let result = try await client.perform("rename", on: .task(id), title: title)
-            toast = Toast(message: result.message, failed: !result.ok)
-            if result.ok && !isLive { refreshNow() }
-            return result.ok
+            if result.ok {
+                if !isLive { refreshNow() }
+                return .succeeded
+            }
+            return sheetFailure(result.message, sheetOpen: renamingTask?.id == id)
         } catch {
-            report(error)
-            return false
+            return sheetFailure(errorMessage(for: error), sheetOpen: renamingTask?.id == id)
         }
     }
 
@@ -206,34 +214,43 @@ final class BoardModel {
         sending.contains("edit-task-\(id)")
     }
 
-    /// Saves edits to a task (and optionally starts a session on it right away); true on success.
-    func saveTaskEdit(_ edit: TaskEdit) async -> Bool {
+    /// Saves edits to a task (and optionally starts a session on it right away).
+    func saveTaskEdit(_ edit: TaskEdit) async -> SubmitOutcome {
         let key = "edit-task-\(edit.task)"
-        guard !sending.contains(key) else { return false }
+        guard !sending.contains(key) else { return .busy }
         sending.insert(key)
         defer { sending.remove(key) }
         do {
             let result = try await client.editTask(edit)
-            toast = Toast(message: result.message, failed: !result.ok)
-            if result.ok && edit.start {
-                startedTasks[edit.task] = "Starting…"
+            if result.ok {
+                if edit.start {
+                    startedTasks[edit.task] = "Starting…"
+                }
+                if !isLive { schedulePoll(after: .milliseconds(300)) }
+                return .succeeded
             }
-            if result.ok && !isLive { schedulePoll(after: .milliseconds(300)) }
-            return result.ok
+            return sheetFailure(result.message, sheetOpen: editingIdea?.id == edit.task)
         } catch {
-            report(error)
-            return false
+            return sheetFailure(errorMessage(for: error), sheetOpen: editingIdea?.id == edit.task)
         }
     }
 
     /// Quickly updates an idea's launch model and thinking level from its row without opening the full editor.
     func updateTaskModel(_ id: Int, model chosenModel: String?, thinkingLevel: String?) async {
+        actionError = nil
         let edit = TaskEdit(
             task: id,
             model: .set(chosenModel),
             thinkingLevel: .set(thinkingLevel)
         )
         _ = await saveTaskEdit(edit)
+    }
+
+    private func sheetFailure(_ message: String, sheetOpen: Bool) -> SubmitOutcome {
+        if !sheetOpen {
+            actionError = ActionErrorNotice(message: message)
+        }
+        return .failed(message)
     }
 
     /// Asks omp which models it has each time the New Task sheet opens, so a provider added while
@@ -376,6 +393,7 @@ final class BoardModel {
         let key = "\(target.key) \(action.action)"
         guard !sending.contains(key) else { return }
         sending.insert(key)
+        actionError = nil
         defer { sending.remove(key) }
         do {
             // Approving names the plan on screen; refreshes hold off while a control is confirmed or sent, so it's the one you read.
@@ -393,11 +411,8 @@ final class BoardModel {
             let openedSession = result.ok && (result.openedSession || ["open", "open-session"].contains(action.action))
             if openedSession {
                 showSessions()
-                if !["open", "open-session"].contains(action.action) {
-                    toast = Toast(message: result.message, failed: false)
-                }
-            } else if !result.ok || !result.silent {
-                toast = Toast(message: result.message, failed: !result.ok)
+            } else if !result.ok {
+                actionError = ActionErrorNotice(message: result.message)
             }
             if result.ok, ["ship", "done"].contains(action.action), case .task = target {
                 celebrate()
@@ -427,16 +442,19 @@ final class BoardModel {
     /// Shipping is the last click of a task: make it feel like one. The card leaves at once (the
     /// next refresh shows it under Shipped), with a chime and confetti.
     private func celebrate() {
-        toast?.symbol = "paperplane.fill"
         shipment = Shipment()
         NSSound(named: "Hero")?.play()
     }
 
     private func report(_ error: any Error) {
+        actionError = ActionErrorNotice(message: errorMessage(for: error))
+    }
+
+    private func errorMessage(for error: any Error) -> String {
         switch error {
-        case BoardError.serverNotRunning: toast = Toast(message: "Couldn't reach relay's server", failed: true)
-        case BoardError.noToken(let path): toast = Toast(message: "Couldn't read relay's token at \(path)", failed: true)
-        default: toast = Toast(message: error.localizedDescription, failed: true)
+        case BoardError.serverNotRunning: "Couldn't reach relay's server"
+        case BoardError.noToken(let path): "Couldn't read relay's token at \(path)"
+        default: error.localizedDescription
         }
     }
 }

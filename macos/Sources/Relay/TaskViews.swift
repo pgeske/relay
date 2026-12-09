@@ -696,6 +696,7 @@ struct NewTaskSheet: View {
     @State private var editorFocusTrigger = 0
     @State private var submitting: SubmitAction?
     @State private var submitCount = 0
+    @State private var submitError: String?
 
     private enum SubmitAction: Equatable {
         case start
@@ -741,6 +742,11 @@ struct NewTaskSheet: View {
                     if let dictationError = dictation.error {
                         DictationErrorBanner(error: dictationError) {
                             dictation.error = nil
+                        }
+                    }
+                    if let submitError {
+                        InlineErrorBanner(message: submitError) {
+                            self.submitError = nil
                         }
                     }
                 }
@@ -956,15 +962,20 @@ struct NewTaskSheet: View {
     }
 
     private func createTask(details: String, start: Bool) {
+        submitError = nil
         submitting = start ? .start : .saveIdea
         submitCount += 1
         let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
         let task = NewTask(details: details, images: images, approvePlan: approvePlan, start: start, model: chosenModel, thinkingLevel: chosenLevel)
         Task {
-            if await model.create(task) {
+            switch await model.create(task) {
+            case .succeeded:
                 dismiss()
-            } else {
+            case .busy:
                 submitting = nil
+            case .failed(let message):
+                submitting = nil
+                submitError = message
             }
         }
     }
@@ -988,6 +999,7 @@ struct EditIdeaSheet: View {
     @State private var editorFocusTrigger = 0
     @State private var submitting: SubmitAction?
     @State private var submitCount = 0
+    @State private var submitError: String?
     @FocusState private var titleFocused: Bool
 
     private enum SubmitAction: Equatable {
@@ -1110,6 +1122,11 @@ struct EditIdeaSheet: View {
                     if let dictationError = dictation.error {
                         DictationErrorBanner(error: dictationError) {
                             dictation.error = nil
+                        }
+                    }
+                    if let submitError {
+                        InlineErrorBanner(message: submitError) {
+                            self.submitError = nil
                         }
                     }
                 }
@@ -1298,6 +1315,7 @@ struct EditIdeaSheet: View {
 
     private func save(detailsText: String, start: Bool) {
         let restoreTitleFocus = titleFocused
+        submitError = nil
         submitting = start ? .start : .save
         submitCount += 1
         let nextDetails = detailsText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1314,10 +1332,15 @@ struct EditIdeaSheet: View {
             start: start
         )
         Task {
-            if await model.saveTaskEdit(edit) {
+            switch await model.saveTaskEdit(edit) {
+            case .succeeded:
                 dismiss()
-            } else {
+            case .busy:
                 submitting = nil
+                if restoreTitleFocus { titleFocused = true }
+            case .failed(let message):
+                submitting = nil
+                submitError = message
                 if restoreTitleFocus { titleFocused = true }
             }
         }
@@ -1569,6 +1592,7 @@ struct RenameTaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var saving = false
+    @State private var error: String?
     @FocusState private var focused: Bool
 
     init(card: TaskCard) {
@@ -1591,6 +1615,11 @@ struct RenameTaskSheet: View {
             Text("Once you set a title here, relay won't auto-rename this task.")
                 .font(.zoomed(.caption))
                 .foregroundStyle(.secondary)
+            if let error {
+                InlineErrorBanner(message: error) {
+                    self.error = nil
+                }
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
@@ -1614,14 +1643,52 @@ struct RenameTaskSheet: View {
 
     private func save() {
         guard !saving, !trimmed.isEmpty else { return }
+        error = nil
         saving = true
         Task {
-            if await model.renameTask(card.id, to: trimmed) {
+            switch await model.renameTask(card.id, to: trimmed) {
+            case .succeeded:
                 dismiss()
-            } else {
+            case .busy:
                 saving = false
                 focused = true
+            case .failed(let message):
+                saving = false
+                error = message
+                focused = true
             }
+        }
+    }
+}
+
+/// Compact themed inline error banner shown inside modal sheets when saving or starting fails.
+private struct InlineErrorBanner: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.boardRed)
+            Text(message)
+                .font(.zoomed(.callout))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.zoomed(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.boardRed.opacity(0.10), in: .rect(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.boardRed.opacity(0.25), lineWidth: 1)
         }
     }
 }
