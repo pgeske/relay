@@ -18,8 +18,8 @@ struct BoardWindow: View {
                 .navigationSplitViewColumnWidth(min: 190 * zoom, ideal: 215 * zoom, max: 280 * zoom)
         } detail: {
             BoardContent(selection: model.section ?? .tasks)
-                // Centered under the board you're looking at, not the whole window with its sidebar.
-                .overlay(alignment: .bottom) { ToastView() }
+                // Only failures interrupt: successful actions already show up right where you clicked.
+                .overlay(alignment: .topTrailing) { ActionErrorOverlay() }
         }
         // Text without a font of its own, like sidebar rows, follows the zoom too.
         .font(.zoomed(.body))
@@ -547,66 +547,82 @@ private struct CommandLine: View {
     }
 }
 
-/// What the server said about the last control, floating over the board for a few seconds.
-private struct ToastView: View {
+/// Brief, theme-matched error banner for failed actions, tucked into the top-trailing corner so it
+/// never shifts layout or covers the terminal prompt.
+private struct ActionErrorOverlay: View {
     @Environment(BoardModel.self) private var model
 
     var body: some View {
+        let space = Zoom.shared.spacingScale
         ZStack {
-            if let toast = model.toast {
-                ToastPill(toast: toast) {
-                    if model.toast?.id == toast.id { model.toast = nil }
+            if let notice = model.actionError {
+                ActionErrorBanner(notice: notice) {
+                    if model.actionError?.id == notice.id { model.actionError = nil }
                 }
-                .padding(.bottom, 26)
-                // Rises out of the bottom edge with a little give, and settles away in place.
-                .transition(.asymmetric(
-                    insertion: .offset(y: 24).combined(with: .scale(scale: 0.92, anchor: .bottom)).combined(with: .opacity),
-                    removal: .scale(scale: 0.96).combined(with: .opacity)
-                ))
-                .id(toast.id)
+                .padding(.top, 12 * space)
+                .padding(.trailing, 16 * space)
+                .transition(.offset(y: -8).combined(with: .opacity))
+                .id(notice.id)
             }
         }
-        .animation(.spring(duration: 0.45, bounce: 0.3), value: model.toast)
+        .animation(.snappy(duration: 0.22), value: model.actionError)
     }
 }
 
-/// One toast: its icon in a soft badge of its color, then the message, on a slightly tinted glass pill.
-private struct ToastPill: View {
-    let toast: Toast
+private struct ActionErrorBanner: View {
+    let notice: ActionErrorNotice
     let dismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hovering = false
-    @State private var shown = false
-
-    private var tint: Color { toast.failed ? .boardRed : .boardGreen }
+    @State private var hoveringClose = false
 
     var body: some View {
+        let theme = ThemeStore.shared.current
         let zoom = Zoom.shared.scale
-        HStack(spacing: 10 * zoom) {
-            Image(systemName: toast.failed ? "exclamationmark.triangle.fill" : toast.symbol)
-                .font(.zoomed(size: 13, weight: .semibold))
-                .foregroundStyle(tint)
-                .symbolEffect(.bounce, value: shown)
-                .frame(width: 28 * zoom, height: 28 * zoom)
-                .background(tint.opacity(0.16), in: .circle)
-            Text(toast.message)
+        let space = Zoom.shared.spacingScale
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let isLight = colorScheme == .light
+
+        HStack(alignment: .top, spacing: 8 * space) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.zoomed(size: 12, weight: .semibold))
+                .foregroundStyle(Color.boardRed)
+                .padding(.top, 2 * zoom)
+            Text(notice.message)
                 .font(.zoomed(.callout))
-                .lineLimit(2)
+                .foregroundStyle(theme.primaryText)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.zoomed(size: 9, weight: .bold))
+                    .foregroundStyle(hoveringClose ? theme.primaryText : theme.secondaryText)
+                    .frame(width: 18 * zoom, height: 18 * zoom)
+                    .background(hoveringClose ? theme.hoverFill : .clear, in: .rect(cornerRadius: 4, style: .continuous))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringClose = $0 }
+            .help("Dismiss")
         }
-        .padding(.leading, 7 * zoom)
-        .padding(.trailing, 18 * zoom)
-        .padding(.vertical, 7 * zoom)
-        .frame(maxWidth: 520 * zoom)
-        .glassEffect(.regular.tint(tint.opacity(0.07)).interactive(), in: .capsule)
-        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
-        .contentShape(.capsule)
-        .onTapGesture(perform: dismiss)
+        .padding(.leading, 12 * space)
+        .padding(.trailing, 8 * space)
+        .padding(.vertical, 8 * space)
+        .background {
+            shape.fill(theme.cardBackground)
+                .overlay(shape.fill(Color.boardRed.opacity(theme.isCustom ? 0.12 : 0.08)))
+        }
+        .overlay {
+            shape.strokeBorder(Color.boardRed.opacity(0.32), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(isLight ? 0.08 : 0.18), radius: 10, y: 4)
         .onHover { hovering = $0 }
-        .onAppear { shown = true }
-        // Gone after a few seconds, but never from under the pointer: hovering holds it.
+        .frame(maxWidth: 420 * zoom, alignment: .trailing)
+        // Auto-dismisses after a few seconds, but pauses while hovered so you can read or copy it.
         .task(id: hovering) {
             guard !hovering else { return }
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
             dismiss()
         }
     }

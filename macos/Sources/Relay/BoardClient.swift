@@ -40,8 +40,6 @@ struct ActionResult: Sendable {
     var status: Int
     var message: String
     var openedSession = false
-    /// Whether the server confirmed the action's feedback is already visible (e.g. terminal raised).
-    var silent = false
 }
 
 struct BoardClient: Sendable {
@@ -176,8 +174,7 @@ struct BoardClient: Sendable {
             ok: ok,
             status: response.statusCode,
             message: reply?.message ?? reply?.error ?? fallback,
-            openedSession: reply?.openedSession ?? false,
-            silent: reply?.silent ?? false
+            openedSession: reply?.openedSession ?? false
         )
     }
 
@@ -213,7 +210,7 @@ struct BoardClient: Sendable {
         return request
     }
 
-    struct Reply: Decodable { let message: String?; let error: String?; let silent: Bool?; let openedSession: Bool? }
+    struct Reply: Decodable { let message: String?; let error: String?; let openedSession: Bool? }
 
     static func reply(in data: Data) -> Reply? {
         try? JSONDecoder().decode(Reply.self, from: data)
