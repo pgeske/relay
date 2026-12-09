@@ -163,7 +163,7 @@ final class BoardModel {
         Task { await run(pending.action, on: pending.target) }
     }
 
-    /// Sends the New Task sheet's task.
+    /// Sends the New Task sheet's task. If the sheet is dismissed before a failure arrives, surfaces it on the main window.
     func create(_ task: NewTask) async -> SubmitOutcome {
         let key = "new-task"
         guard !sending.contains(key) else { return .busy }
@@ -175,9 +175,9 @@ final class BoardModel {
                 if !isLive { schedulePoll(after: .milliseconds(300)) }
                 return .succeeded
             }
-            return .failed(result.message)
+            return sheetFailure(result.message, sheetOpen: composing)
         } catch {
-            return .failed(errorMessage(for: error))
+            return sheetFailure(errorMessage(for: error), sheetOpen: composing)
         }
     }
 
@@ -191,9 +191,9 @@ final class BoardModel {
                 if !isLive { refreshNow() }
                 return .succeeded
             }
-            return .failed(result.message)
+            return sheetFailure(result.message, sheetOpen: editingDependencies?.id == task)
         } catch {
-            return .failed(errorMessage(for: error))
+            return sheetFailure(errorMessage(for: error), sheetOpen: editingDependencies?.id == task)
         }
     }
 
@@ -204,9 +204,9 @@ final class BoardModel {
                 if !isLive { refreshNow() }
                 return .succeeded
             }
-            return .failed(result.message)
+            return sheetFailure(result.message, sheetOpen: renamingTask?.id == id)
         } catch {
-            return .failed(errorMessage(for: error))
+            return sheetFailure(errorMessage(for: error), sheetOpen: renamingTask?.id == id)
         }
     }
 
@@ -229,9 +229,9 @@ final class BoardModel {
                 if !isLive { schedulePoll(after: .milliseconds(300)) }
                 return .succeeded
             }
-            return .failed(result.message)
+            return sheetFailure(result.message, sheetOpen: editingIdea?.id == edit.task)
         } catch {
-            return .failed(errorMessage(for: error))
+            return sheetFailure(errorMessage(for: error), sheetOpen: editingIdea?.id == edit.task)
         }
     }
 
@@ -243,9 +243,14 @@ final class BoardModel {
             model: .set(chosenModel),
             thinkingLevel: .set(thinkingLevel)
         )
-        if case .failed(let message) = await saveTaskEdit(edit) {
+        _ = await saveTaskEdit(edit)
+    }
+
+    private func sheetFailure(_ message: String, sheetOpen: Bool) -> SubmitOutcome {
+        if !sheetOpen {
             actionError = ActionErrorNotice(message: message)
         }
+        return .failed(message)
     }
 
     /// Asks omp which models it has each time the New Task sheet opens, so a provider added while
