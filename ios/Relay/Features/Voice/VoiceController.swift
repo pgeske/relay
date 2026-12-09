@@ -16,6 +16,7 @@ final class VoiceController {
     private(set) var level: Float = 0
     var errorMessage: String?
 
+    private var cancelledDuringPrepare = false
     private let recorder = AudioRecorder()
     private let engine = SpeechEngine.shared
 
@@ -30,6 +31,8 @@ final class VoiceController {
     /// Starts recording. Returns an error message when it can't start.
     func start() async -> String? {
         guard state == .idle else { return nil }
+        errorMessage = nil
+        cancelledDuringPrepare = false
 
         guard await Self.requestMicrophonePermission() else {
             return "Microphone access is off. Enable it in Settings."
@@ -40,6 +43,11 @@ final class VoiceController {
             // Load (and on first use, download) the model before recording so
             // the first dictation isn't also waiting on a download.
             try await engine.load()
+            if cancelledDuringPrepare {
+                cancelledDuringPrepare = false
+                state = .idle
+                return nil
+            }
             try recorder.start { [weak self] level in
                 Task { @MainActor in
                     self?.level = level
@@ -80,8 +88,12 @@ final class VoiceController {
         }
     }
 
-    /// Stops recording without transcribing (used when dismissing a sheet mid-recording).
+    /// Stops recording (or aborts model prep) without transcribing when dismissing a sheet.
     func cancel() {
+        if state == .preparing {
+            cancelledDuringPrepare = true
+            return
+        }
         guard state == .recording else { return }
         _ = recorder.stop()
         level = 0

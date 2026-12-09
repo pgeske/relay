@@ -292,7 +292,6 @@ struct HostEditorSheet: View {
 
         let draft = Host(name: name.isEmpty ? Host.defaultName(for: url) : name, baseURL: url, token: trimmedToken)
         let api = APIClient(host: draft)
-        defer { api.invalidate() }
         do {
             let health = try await api.health()
             _ = try await api.fetchSessions()

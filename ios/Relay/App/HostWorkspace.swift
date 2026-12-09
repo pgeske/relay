@@ -147,7 +147,6 @@ final class HostWorkspace {
         sessionsPollTask?.cancel()
         sessionsPollTask = nil
         isBoardLive = false
-        api.invalidate()
     }
 
     func foregrounded() {
@@ -189,7 +188,7 @@ final class HostWorkspace {
                     if let apiError = error as? APIError, apiError.statusCode == 404 || apiError.statusCode == 403 {
                         self.serverTooOldForBoard = apiError.statusCode == 404
                         self.boardError = apiError.statusCode == 403
-                            ? "Update relay on \(self.host.name) (`relay update`) so the phone can access Tasks and PRs."
+                            ? "Board access denied on \(self.host.name). Update relay (`relay update`) and connect via a LAN/Tailscale IP, `.local`, or `.ts.net` address."
                             : "Update relay on \(self.host.name) (`relay update`) to enable Tasks and PRs."
                         // Slow retry in case the user updates relay on the host.
                         try? await Task.sleep(for: .seconds(15))

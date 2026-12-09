@@ -39,37 +39,48 @@ struct InputImage: Encodable, Sendable {
 /// Talks to one host's relay server. Every request carries the bearer token;
 /// the base URL may be plain HTTP over Tailscale.
 struct APIClient: Sendable {
+    /// Owns the underlying URLSessions and finishes/invalidates them only after
+    /// the last copy of `APIClient` (across workspaces, chat stores, and sheets) is gone.
+    private final class SessionPool: Sendable {
+        let session: URLSession
+        let streamSession: URLSession
+
+        init() {
+            let configuration = URLSessionConfiguration.default
+            configuration.timeoutIntervalForRequest = 120
+            configuration.timeoutIntervalForResource = 600
+            configuration.waitsForConnectivity = false
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.session = URLSession(configuration: configuration)
+
+            // The server sends SSE pings every 15s: 45s idle timeout detects silent drops
+            // (e.g. Mac went to sleep) while the 7-day resource timeout keeps healthy streams open.
+            let streamConfiguration = URLSessionConfiguration.default
+            streamConfiguration.timeoutIntervalForRequest = 45
+            streamConfiguration.timeoutIntervalForResource = 60 * 60 * 24 * 7
+            streamConfiguration.waitsForConnectivity = false
+            streamConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.streamSession = URLSession(configuration: streamConfiguration)
+        }
+
+        deinit {
+            session.finishTasksAndInvalidate()
+            streamSession.finishTasksAndInvalidate()
+        }
+    }
+
     let host: Host
-    let session: URLSession
-    /// Long-lived session for SSE streams so they aren't cut off by request/resource timeouts.
-    let streamSession: URLSession
+    private let pool: SessionPool
+    var session: URLSession { pool.session }
+    var streamSession: URLSession { pool.streamSession }
 
     /// Short enough that an asleep or offline host shows as offline promptly.
     private static let listTimeout: TimeInterval = 10
 
     init(host: Host) {
         self.host = host
-
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 120
-        configuration.timeoutIntervalForResource = 600
-        configuration.waitsForConnectivity = false
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.session = URLSession(configuration: configuration)
-
-        let streamConfiguration = URLSessionConfiguration.default
-        streamConfiguration.timeoutIntervalForRequest = 60 * 60
-        streamConfiguration.timeoutIntervalForResource = 60 * 60 * 24 * 7
-        streamConfiguration.waitsForConnectivity = false
-        streamConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.streamSession = URLSession(configuration: streamConfiguration)
+        self.pool = SessionPool()
     }
-
-    func invalidate() {
-        session.invalidateAndCancel()
-        streamSession.invalidateAndCancel()
-    }
-
     // MARK: - Endpoints
 
     func health() async throws -> HealthResponse {
