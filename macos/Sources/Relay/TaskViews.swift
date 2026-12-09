@@ -288,7 +288,7 @@ private struct TaskSessionLine: View {
     }
 }
 
-/// Quiet rounded-square info button beside "…" on task rows to open a task's full details popover.
+/// Quiet circular info button beside "…" on task rows to open a task's full details popover.
 struct DetailsButton: View {
     let card: TaskCard
     @Binding var showingDetails: Bool
@@ -297,15 +297,14 @@ struct DetailsButton: View {
 
     var body: some View {
         let scale = Zoom.shared.scale
-        let shape = RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
         let active = hovering || showingDetails
         Button { showingDetails = true } label: {
             Image(systemName: "info.circle")
                 .font(.zoomed(size: 13, weight: .regular))
                 .foregroundStyle(active ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                .frame(width: 26 * scale, height: 26 * scale)
-                .background(active ? ThemeStore.shared.current.hoverFill : .clear, in: shape)
-                .contentShape(shape)
+                .frame(width: 24 * scale, height: 24 * scale)
+                .background(active ? ThemeStore.shared.current.hoverFill : .clear, in: .circle)
+                .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -320,22 +319,21 @@ struct DetailsButton: View {
     }
 }
 
-/// Matching rounded-square "…" menu button for task rows, sized to align cleanly with `DetailsButton`
-/// and the row's action button without PR-card negative edge offsets.
+/// Matching circular "…" menu button for task rows, sized to align cleanly with `DetailsButton`
+/// and the row's action pill without PR-card negative edge offsets.
 struct RowMenuButton<Items: View>: View {
     @ViewBuilder let items: Items
     @State private var hovering = false
 
     var body: some View {
         let scale = Zoom.shared.scale
-        let shape = RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
         Menu { items } label: {
             Image(systemName: "ellipsis")
                 .font(.zoomed(size: 13, weight: .semibold))
                 .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                .frame(width: 26 * scale, height: 26 * scale)
-                .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: shape)
-                .contentShape(shape)
+                .frame(width: 24 * scale, height: 24 * scale)
+                .background(hovering ? ThemeStore.shared.current.hoverFill : .clear, in: .circle)
+                .contentShape(.circle)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
