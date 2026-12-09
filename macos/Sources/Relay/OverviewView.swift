@@ -528,7 +528,7 @@ private struct OverviewRow: View {
             let sending = model.isSending(step, on: .task(card.id))
             if step.action == "approve-plan", let plan = card.plan {
                 RowActionButton(
-                    title: "Review Plan",
+                    title: "Review",
                     symbol: "list.number",
                     tint: step.tint,
                     sending: sending,
@@ -696,11 +696,13 @@ private struct IdeaModelButton: View {
     }
 }
 
-/// Shared sizing for task row action pills and the running badge that replaces them, so stacked
-/// action buttons line up down both edges while longer transient running labels still expand via `minWidth`.
+/// Shared sizing for task row action buttons and the running badge that replaces them, sized to fit
+/// every compact action verb (`Start`, `Resume`, `Bump`, `Review`) at a uniform width while longer
+/// transient running labels expand cleanly via `minWidth`.
 @MainActor private enum RowActionMetrics {
-    static var minWidth: CGFloat { 88 * Zoom.shared.scale + 24 * Zoom.shared.spacingScale }
+    static var minWidth: CGFloat { 58 * Zoom.shared.scale + 25 * Zoom.shared.spacingScale }
     static var height: CGFloat { 26 * Zoom.shared.scale }
+    static var cornerRadius: CGFloat { 7 * Zoom.shared.scale }
 }
 
 /// Generous, vertically-centered pill button for a task row's primary next step so it's easy to
@@ -759,6 +761,7 @@ private struct RowActionButtonBody: View {
 
     var body: some View {
         let space = Zoom.shared.spacingScale
+        let shape = RoundedRectangle(cornerRadius: RowActionMetrics.cornerRadius, style: .continuous)
         let activeHover = hovering && !sending
         let activePress = configuration.isPressed && !sending
         let wash = activePress ? 0.28 : activeHover ? 0.22 : 0.13
@@ -766,14 +769,11 @@ private struct RowActionButtonBody: View {
         configuration.label
             .foregroundStyle(tint)
             .padding(.horizontal, 10 * space)
-            .frame(minWidth: RowActionMetrics.minWidth, minHeight: RowActionMetrics.height)
-            .background(tint.opacity(wash), in: .capsule)
-            .overlay {
-                Capsule()
-                    .strokeBorder(tint.opacity(borderOpacity), lineWidth: 1)
-            }
+            .frame(minWidth: RowActionMetrics.minWidth, minHeight: RowActionMetrics.height, alignment: .leading)
+            .background(shape.fill(tint.opacity(wash)))
+            .overlay(shape.strokeBorder(tint.opacity(borderOpacity), lineWidth: 1))
             .opacity(sending ? 0.65 : 1)
-            .contentShape(.capsule)
+            .contentShape(shape)
             .scaleEffect(activePress ? 0.97 : 1)
             .onHover { hovering = $0 }
             .pointerStyle(sending ? nil : .link)
@@ -782,13 +782,14 @@ private struct RowActionButtonBody: View {
     }
 }
 
-/// Breathing pill matching `RowActionButton`'s geometry while an action is running on a task row.
+/// Breathing badge matching `RowActionButton`'s geometry while an action is running on a task row.
 private struct RowRunningBadge: View {
     let text: String
 
     var body: some View {
         let zoom = Zoom.shared.scale
         let space = Zoom.shared.spacingScale
+        let shape = RoundedRectangle(cornerRadius: RowActionMetrics.cornerRadius, style: .continuous)
         HStack(spacing: 5 * space) {
             Spinner()
                 .font(.zoomed(size: 10, weight: .semibold))
@@ -799,9 +800,9 @@ private struct RowRunningBadge: View {
         }
         .foregroundStyle(Color.boardPurple)
         .padding(.horizontal, 10 * space)
-        .frame(minWidth: RowActionMetrics.minWidth, minHeight: RowActionMetrics.height)
+        .frame(minWidth: RowActionMetrics.minWidth, minHeight: RowActionMetrics.height, alignment: .leading)
         .background {
-            Capsule()
+            shape
                 .fill(Color.boardPurple)
                 .phaseAnimator([0.1, 0.2]) { fill, opacity in
                     fill.opacity(opacity)
@@ -809,10 +810,7 @@ private struct RowRunningBadge: View {
                     .easeInOut(duration: 0.9)
                 }
         }
-        .overlay {
-            Capsule()
-                .strokeBorder(Color.boardPurple.opacity(0.3), lineWidth: 1)
-        }
+        .overlay(shape.strokeBorder(Color.boardPurple.opacity(0.3), lineWidth: 1))
         .fixedSize()
         .help("The session is on it")
     }
