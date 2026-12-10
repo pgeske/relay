@@ -15,5 +15,10 @@ let package = Package(
             ],
             path: "Sources/Relay"
         ),
+        .testTarget(
+            name: "RelayTests",
+            dependencies: ["Relay"],
+            path: "Tests/RelayTests"
+        ),
     ]
 )
