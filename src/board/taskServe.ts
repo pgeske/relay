@@ -563,7 +563,7 @@ export function parseNewTask(body: Record<string, unknown>): NewTaskRequest {
   return {
     details,
     images: parseUploadedImages(body.images),
-    approvePlan: body.approvePlan !== false,
+    approvePlan: body.approvePlan === true,
     start: body.start === true,
     model: text("model") || undefined,
     thinkingLevel,

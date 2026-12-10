@@ -549,7 +549,7 @@ struct TaskDetailsPopover: View {
             ?? ModelChoices.fallbackSummary(model: card.model, level: card.thinkingLevel)
             ?? "Default model"
         let isCustomModel = card.model != nil || card.thinkingLevel != nil
-        let approvePlan = card.approvePlan ?? true
+        let approvePlan = card.approvePlan ?? false
         FlowLayout(spacing: 6) {
             Label(isCustomModel ? modelText : "\(modelText) (default)", systemImage: "cpu")
                 .font(.zoomed(.caption).weight(.medium))
@@ -699,7 +699,7 @@ struct NewTaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var details = ""
     @State private var screenshots: [Screenshot] = []
-    @State private var approvePlan = true
+    @State private var approvePlan = false
     /// The model and thinking level its sessions start on; nil keeps omp's default. They start on
     /// the last ones picked for a new task, kept in `lastModel`/`lastLevel` ("" for omp's default).
     @State private var chosenModel: String?
@@ -1025,7 +1025,7 @@ struct EditIdeaSheet: View {
         self.card = card
         _title = State(initialValue: card.title)
         _details = State(initialValue: card.details ?? "")
-        _approvePlan = State(initialValue: card.approvePlan ?? true)
+        _approvePlan = State(initialValue: card.approvePlan ?? false)
         _chosenModel = State(initialValue: card.model)
         _chosenLevel = State(initialValue: card.thinkingLevel)
     }
@@ -1042,7 +1042,7 @@ struct EditIdeaSheet: View {
         trimmedTitle != card.title
             || trimmedDetails != (card.details ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             || !screenshots.isEmpty
-            || approvePlan != (card.approvePlan ?? true)
+            || approvePlan != (card.approvePlan ?? false)
             || chosenModel != card.model
             || chosenLevel != card.thinkingLevel
     }
