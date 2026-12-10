@@ -1340,7 +1340,7 @@ struct EditIdeaSheet: View {
             title: trimmedTitle != card.title ? trimmedTitle : nil,
             details: nextDetails != originalDetails ? .set(nextDetails.isEmpty ? nil : nextDetails) : .unchanged,
             images: images,
-            approvePlan: approvePlan != (card.approvePlan ?? true) ? approvePlan : nil,
+            approvePlan: approvePlan != (card.approvePlan ?? false) ? approvePlan : nil,
             model: chosenModel != card.model ? .set(chosenModel) : .unchanged,
             thinkingLevel: chosenLevel != card.thinkingLevel ? .set(chosenLevel) : .unchanged,
             start: start
