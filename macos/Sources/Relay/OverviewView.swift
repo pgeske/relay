@@ -472,8 +472,8 @@ private struct OverviewRow: View {
                                 }
                                 IdeaModelButton(card: card, label: modelLabel)
                             }
-                            if card.approvePlan == false {
-                                Text(" · Skips plan")
+                            if card.approvePlan == true {
+                                Text((hasSubtitleLead || ideaModelLabel != nil) ? " · Approve plan" : "Approve plan")
                                     .foregroundStyle(.tertiary)
                                     .fixedSize()
                             }
@@ -585,7 +585,7 @@ private struct OverviewRow: View {
     }
 
     private var hasSubtitle: Bool {
-        hasSubtitleLead || waitAge != nil || (card.isIdea && (ideaModelLabel != nil || card.approvePlan == false))
+        hasSubtitleLead || waitAge != nil || (card.isIdea && (ideaModelLabel != nil || card.approvePlan == true))
     }
 
     private var ideaModelLabel: String? {

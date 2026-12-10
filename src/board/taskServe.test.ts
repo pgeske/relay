@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseTaskEdit, startPrompt } from "./taskServe.ts";
+import { parseNewTask, parseTaskEdit, startPrompt } from "./taskServe.ts";
 import type { Task } from "./taskStore.ts";
 
 function sampleTask(overrides: Partial<Task> = {}): Task {
@@ -31,6 +31,14 @@ function sampleTask(overrides: Partial<Task> = {}): Task {
     ...overrides,
   };
 }
+
+describe("parseNewTask", () => {
+  test("defaults approvePlan to false and honors explicit true or false", () => {
+    expect(parseNewTask({ details: "Fix login timeout" }).approvePlan).toBe(false);
+    expect(parseNewTask({ details: "Fix login timeout", approvePlan: true }).approvePlan).toBe(true);
+    expect(parseNewTask({ details: "Fix login timeout", approvePlan: false }).approvePlan).toBe(false);
+  });
+});
 
 describe("parseTaskEdit", () => {
   test("distinguishes omitted keys from explicit null resets", () => {
