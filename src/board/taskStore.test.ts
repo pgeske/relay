@@ -33,6 +33,25 @@ const base: NewTask = { title: "Roll out the cache", details: null, stage: "rese
 const pr = "https://github.com/acme/widgets/pull/3";
 const head = "a".repeat(40);
 
+test("the first review check waits for a brief without binding a commit or accepting a verdict", () => {
+  const db = openBoardStore(":memory:");
+  const task = createTask(db, { ...base, reviewLink: pr });
+  const { id } = task;
+  expect(() => reviewStep(db, id, pr + "4", head, "check")).toThrow("requested PR");
+  const initial = reviewStep(db, id, pr, head, "check");
+  expect(initial).toStartWith("WAIT:");
+  expect(initial).toContain("--summary -");
+  expect(initial).toContain("No GitHub or Slack writes");
+  expect(() => reviewStep(db, id, pr, head, "passed")).toThrow("--summary");
+  expect(() => reviewStep(db, id, pr, head, "blockers")).toThrow("--summary");
+  expect(getTask(db, id)).toEqual(task);
+
+  reviewStep(db, id, pr, head, { intent: "A faster lookup" });
+  expect(reviewStep(db, id, pr, head, "check")).toStartWith("WAIT: independent review incomplete");
+  expect(reviewStep(db, id, pr, head, "passed")).toStartWith("WAIT: review passed");
+  db.close();
+});
+
 for (const userFirst of [true, false]) {
   test(`a review requires both decisions (${userFirst ? "user" : "reviewer"} first) on the same revision`, () => {
     const db = openBoardStore(":memory:");
@@ -48,6 +67,7 @@ for (const userFirst of [true, false]) {
     else expect(approvePlan(db, id, revision, base.at)).toBeTrue();
     expect(reviewStep(db, id, pr, head, "check")).toStartWith("APPROVE:");
     const next = "b".repeat(40);
+    expect(() => reviewStep(db, id, pr, next, "check")).toThrow("stale");
     reviewStep(db, id, pr, next, { intent: "Changed" });
     expect(approvePlan(db, id, revision, base.at)).toBeFalse();
     expect(() => reviewStep(db, id, pr, head, "passed")).toThrow("stale");
@@ -63,6 +83,8 @@ test("blockers override intent and cannot be turned into a stamp", () => {
   const revision = getTask(db, id)!.planAt!;
   approvePlan(db, id, revision, base.at);
   expect(reviewStep(db, id, pr, head, "blockers")).toStartWith("FEEDBACK ONLY:");
+  expect(reviewStep(db, id, pr, head, "check")).toStartWith("FEEDBACK ONLY:");
+  expect(() => reviewStep(db, id, pr + "4", head, "check")).toThrow("stale");
   expect(() => reviewStep(db, id, pr, head, "passed")).toThrow("already recorded");
   expect(getTask(db, id)!.approvePlan).toBeFalse();
   db.close();
