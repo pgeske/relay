@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { readPaneState } from "../server/sessions.ts";
+import { readPaneState, recentSessionModel } from "../server/sessions.ts";
 import type { Pane } from "../tmux.ts";
 import { currentSessionFile, flagValue, liveSessions, loadBoard, parsePrRef, readSummary } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
@@ -122,6 +122,7 @@ export function assembleTasks(board: Board | null, live: Map<string, Pane>, now:
         events: taskEvents(db),
         sessions,
         sessionInfo,
+        sessionModel: recentSessionModel,
         prs,
         board,
         dismissed: dismissedSessions(db),

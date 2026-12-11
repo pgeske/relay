@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -90,13 +90,38 @@ const TAIL_CHUNK_BYTES = 64 * 1024;
  * omp writes after a turn (usage, titles) doesn't count.
  */
 export function turnFinished(sessionFile: string): boolean {
-  const entry = lastMessageEntry(sessionFile);
+  const entry = lastSessionValue(sessionFile, (entry) => entry.type === "message" || entry.type === "custom_message" ? entry : null);
   const message = entry?.type === "message" ? (entry.message as { role?: unknown; stopReason?: unknown } | undefined) : undefined;
   return message?.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "aborted");
 }
 
-/** The newest `message` or `custom_message` entry (what the agent answers next), reading the log backwards. */
-function lastMessageEntry(sessionFile: string): Record<string, unknown> | null {
+const modelCache = new Map<string, { stamp: string; model: string | null }>();
+
+/** Board rows need the latest model, not a full scan of every session's history. */
+export function recentSessionModel(file: string): string | null {
+  let info;
+  try {
+    info = statSync(file);
+  } catch {
+    return null;
+  }
+  const stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
+  const cached = modelCache.get(file);
+  if (cached?.stamp === stamp) return cached.model;
+  const model = lastSessionValue(file, (entry) => {
+    if (entry.type === "model_change" && typeof entry.model === "string") return entry.model;
+    const message = entry.message as { role?: string; provider?: string; model?: string } | undefined;
+    if (entry.type === "message" && message?.role === "assistant" && message.provider && message.model) {
+      return `${message.provider}/${message.model}`;
+    }
+    return null;
+  });
+  modelCache.set(file, { stamp, model });
+  return model;
+}
+
+/** Read the tail backwards and stop on the first matching entry. */
+function lastSessionValue<T>(sessionFile: string, select: (entry: Record<string, unknown>) => T | null): T | null {
   let fd: number;
   try {
     fd = openSync(sessionFile, "r");
@@ -123,7 +148,8 @@ function lastMessageEntry(sessionFile: string): Record<string, unknown> | null {
       const lines = text.subarray(firstNewline + 1).toString("utf8").split("\n");
       for (let index = lines.length - 1; index >= 0; index -= 1) {
         const entry = parseJsonEntry(lines[index]!);
-        if (entry?.type === "message" || entry?.type === "custom_message") return entry;
+        const value = entry && select(entry);
+        if (value !== null) return value;
       }
     }
     return null;

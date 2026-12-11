@@ -229,8 +229,11 @@ describe("whose move a task waits on", () => {
       { taskId: 1, sessionFile: info.sessionFile, linkedAt: minutesAgo(5) },
     ];
     const stepsOf = (handedOff: Task) => {
-      const view = taskBoardView({ tasks: [task(), handedOff], relations: new Map(), events: new Map(), sessions: links, sessionInfo: new Map([[info.sessionFile, info]]), prs: new Map(), board: null, dismissed: new Set(), workstreams: new Map(), summaries: new Map(), briefs: new Map(), now }, "/home");
-      const card = view.columns.flatMap((column) => column.cards).find((c) => c.id === 2)!;
+      const view = taskBoardView({ tasks: [task(), handedOff], relations: new Map(), events: new Map(), sessions: links, sessionInfo: new Map([[info.sessionFile, info]]), sessionModel: () => "acme/current", prs: new Map(), board: null, dismissed: new Set(), workstreams: new Map(), summaries: new Map(), briefs: new Map(), now }, "/home");
+      const cards = view.columns.flatMap((column) => column.cards);
+      const card = cards.find((c) => c.id === 2)!;
+      expect(cards.find((c) => c.id === 1)?.session?.model).toBe("acme/current");
+      expect(card.session?.model).toBeNull();
       return { turn: card.turn.id, steps: card.steps.map((step) => step.action) };
     };
     expect(stepsOf(task({ id: 2, stage: "idea" }))).toEqual({ turn: "idea", steps: ["start"] });

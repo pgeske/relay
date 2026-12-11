@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
-import { readPaneState } from "../server/sessions.ts";
+import { readPaneState, recentSessionModel } from "../server/sessions.ts";
 import type { Pane } from "../tmux.ts";
 import { checkBoardAutoPr } from "./autoPr.ts";
 import { onBoardChanged, wakeWorkstreams, type BoardChange } from "./boardEvents.ts";
@@ -76,7 +76,9 @@ export function liveSignature(live: Map<string, Pane>): string {
     .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([file, pane]) => {
       const state = readPaneState(pane, file);
-      return `${file}\u001f${pane.paneId}\u001f${pane.windowId}\u001f${state.status}\u001f${state.title}\u001f${pane.cwd}`;
+      // An idle /switch changes the journal but not the pane title.
+      const model = state.status === "idle" ? recentSessionModel(file) : null;
+      return `${file}\u001f${pane.paneId}\u001f${pane.windowId}\u001f${state.status}\u001f${state.title}\u001f${pane.cwd}\u001f${model ?? ""}`;
     })
     .join("\n");
 }
