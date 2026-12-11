@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { boardCommand } from "./board/command.ts";
 import { taskCommand } from "./board/taskCommand.ts";
 import { closeIdleTabs } from "./closeIdle.ts";
+import { resolveTerminalLink } from "./terminalLink.ts";
 import { printPairing } from "./pair.ts";
 import { BOARD_APP_NAME } from "./paths.ts";
 import { runServer } from "./server/main.ts";
@@ -154,6 +155,11 @@ async function main(args: string[]): Promise<number | null> {
     case "voice":
       voiceCommand(rest[0]);
       return 0;
+    case "terminal-link": {
+      const result = await resolveTerminalLink(rest);
+      if (result) console.log(JSON.stringify(result));
+      return 0;
+    }
     case "close-idle": {
       const notify = rest.includes("--notify");
       const unknown = rest.find((arg) => arg !== "--notify");

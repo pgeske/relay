@@ -129,7 +129,8 @@ export function tmuxArgs(args: string[]): string[] {
 export function tmuxEnvFrom(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const hasUtf8Locale = /utf-?8/i.test(base.LC_ALL || base.LC_CTYPE || base.LANG || "");
   return Object.fromEntries(
-    Object.entries({ ...base, ...(hasUtf8Locale ? {} : { LC_ALL: "en_US.UTF-8", LANG: "en_US.UTF-8" }) }).filter(
+    // Keep tmux.conf's hyperlink setting when the server replaces the global environment on restart.
+    Object.entries({ ...base, PI_FORCE_HYPERLINKS: "1", ...(hasUtf8Locale ? {} : { LC_ALL: "en_US.UTF-8", LANG: "en_US.UTF-8" }) }).filter(
       ([key]) => key !== "TMUX" && key !== "TMUX_PANE" && !key.startsWith("HERDR_"),
     ),
   );
@@ -387,6 +388,11 @@ export async function sendKeys(paneId: string, keys: string[]): Promise<void> {
 /** The pane's visible screen as plain text, one line per row. */
 export async function capturePane(paneId: string): Promise<string> {
   return await tmux(["capture-pane", "-p", "-t", paneId]);
+}
+
+/** Keep the underline boundaries even after tmux evicts the OSC 8 destination. */
+export async function captureStyledRow(paneId: string, row: number): Promise<string> {
+  return (await tmux(["capture-pane", "-ep", "-t", paneId, "-S", String(row), "-E", String(row)])).replace(/\n$/, "");
 }
 
 /** Sets (or, with null, clears) a global tmux option on relay's server if it is running. */

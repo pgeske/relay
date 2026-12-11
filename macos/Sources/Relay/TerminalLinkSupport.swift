@@ -162,6 +162,8 @@ struct PaneSnapshot: Sendable, Equatable {
     let paneWidth: Int
     let paneHeight: Int
     let statusTopRows: Int
+    var ompPaneID: String? = nil
+    var scrollOffset = 0
 
     /// Translates a terminal viewport `(row, column)` to active-pane coordinates, or `nil` if outside.
     func paneCoordinate(forViewportRow row: Int, column: Int) -> (row: Int, column: Int)? {
@@ -180,8 +182,9 @@ struct PaneSnapshot: Sendable, Equatable {
             allLines.removeLast()
         }
         guard let header = allLines.first else { return nil }
-        let parts = header.split(separator: " ").compactMap { Int($0) }
-        guard parts.count == 5 else { return nil }
+        let fields = header.split(separator: " ")
+        let parts = fields.prefix(5).compactMap { Int($0) }
+        guard parts.count == 5, fields.count == 7, let offset = Int(fields[6]) else { return nil }
         let paneLines = Array(allLines.dropFirst())
         return PaneSnapshot(
             lines: paneLines,
@@ -190,6 +193,8 @@ struct PaneSnapshot: Sendable, Equatable {
             paneWidth: parts[2],
             paneHeight: parts[3],
             statusTopRows: parts[4],
+            ompPaneID: fields[5].hasPrefix("%") ? String(fields[5]) : nil,
+            scrollOffset: offset,
         )
     }
 }
@@ -214,10 +219,31 @@ enum TmuxPaneCapture {
         if executable == "/usr/bin/env" {
             args.append("tmux")
         }
-        let format = "#{pane_top} #{pane_left} #{pane_width} #{pane_height} #{?#{==:#{status},off},0,#{?#{==:#{status-position},top},1,0}}"
-        args.append(contentsOf: ["-L", socket, "display-message", "-p", format, ";", "capture-pane", "-p"])
+        let geometry = "#{pane_top} #{pane_left} #{pane_width} #{pane_height} #{?#{==:#{status},off},0,#{?#{==:#{status-position},top},1,0}}"
+        let format = geometry + " #{?#{==:#{pane_current_command},omp},#{pane_id},-} #{?scroll_position,#{scroll_position},0}"
+        // capture-pane numbers history backwards from the live screen. Ask tmux to expand
+        // both bounds against the current scroll position before reading the viewport.
+        let history = "capture-pane -p -S -#{scroll_position} -E #{e|-:#{e|-:#{pane_height},1},#{scroll_position}}"
+        args.append(contentsOf: ["-L", socket, "display-message", "-p", format, ";",
+                                 "if-shell", "-F", "#{scroll_position}", "run-shell -C '\(history)'", "capture-pane -p"])
         process.arguments = args
+        guard let text = output(of: process, timeout: timeout) else { return nil }
+        return PaneSnapshot.parse(tmuxOutput: text)
+    }
 
+    static func recoverLink(paneID: String, row: Int, column: Int, expectedLine: String) -> String? {
+        struct Link: Decodable { let line: String; let url: String }
+        let process = Process()
+        let binary = RelayTerminalCommand.resolveRelayBinary(from: ProcessInfo.processInfo.environment)
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [binary, "terminal-link", paneID, String(row), String(column)]
+        guard let text = output(of: process, timeout: 2),
+              let link = try? JSONDecoder().decode(Link.self, from: Data(text.utf8)),
+              link.line == expectedLine else { return nil }
+        return link.url
+    }
+
+    private static func output(of process: Process, timeout: TimeInterval) -> String? {
         let stdout = Pipe()
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
@@ -248,7 +274,7 @@ enum TmuxPaneCapture {
         guard process.terminationStatus == 0,
               let text = String(data: box.data, encoding: .utf8)
         else { return nil }
-        return PaneSnapshot.parse(tmuxOutput: text)
+        return text
     }
 }
 

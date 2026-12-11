@@ -177,10 +177,25 @@ final class SessionsTerminalController {
         in state: TerminalViewState,
     ) {
         guard let cell = state.surface?.viewportCell(at: surfacePoint, scale: scale),
-              let snapshot = TmuxPaneCapture.captureActivePane(),
-              let resolved = WrappedURLExpander.url(atViewportRow: cell.row, column: cell.column, in: snapshot)
-        else { return }
-        _ = Self.openExternalURL(resolved)
+              let snapshot = TmuxPaneCapture.captureActivePane() else { return }
+        if let resolved = WrappedURLExpander.url(atViewportRow: cell.row, column: cell.column, in: snapshot) {
+            _ = Self.openExternalURL(resolved)
+            return
+        }
+
+        // A styled label can outlive tmux's bounded hyperlink table. Only consult the clicked
+        // pane's conversation after both native activation and plain URL detection missed.
+        guard let paneID = snapshot.ompPaneID,
+              let coord = snapshot.paneCoordinate(forViewportRow: cell.row, column: cell.column) else { return }
+        let line = snapshot.lines[coord.row]
+        Task { [weak self, weak state] in
+            let url = await Task.detached(priority: .userInitiated) {
+                TmuxPaneCapture.recoverLink(paneID: paneID, row: coord.row - snapshot.scrollOffset,
+                                            column: coord.column, expectedLine: line)
+            }.value
+            guard let self, let state, self.terminalState === state, let url else { return }
+            _ = Self.openExternalURL(url)
+        }
     }
 
     private static func openExternalURL(_ urlString: String) -> Bool {
@@ -285,7 +300,7 @@ enum RelayTerminalCommand {
         )
     }
 
-    private static func resolveRelayBinary(from env: [String: String]) -> String {
+    static func resolveRelayBinary(from env: [String: String]) -> String {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser.path
         let candidates = [

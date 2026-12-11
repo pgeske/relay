@@ -22,8 +22,8 @@ test("tmux output splits into fields whether the separator arrives raw or as tmu
 
 test("tmux gets a UTF-8 locale and never the variables of an enclosing multiplexer", () => {
   const env = tmuxEnvFrom({ PATH: "/bin", TMUX: "/tmp/x,1,0", TMUX_PANE: "%1", HERDR_PANE: "1" });
-  expect(env).toEqual({ PATH: "/bin", LC_ALL: "en_US.UTF-8", LANG: "en_US.UTF-8" });
-  expect(tmuxEnvFrom({ LANG: "de_DE.UTF-8" })).toEqual({ LANG: "de_DE.UTF-8" });
+  expect(env).toEqual({ PATH: "/bin", LC_ALL: "en_US.UTF-8", LANG: "en_US.UTF-8", PI_FORCE_HYPERLINKS: "1" });
+  expect(tmuxEnvFrom({ LANG: "de_DE.UTF-8" })).toEqual({ LANG: "de_DE.UTF-8", PI_FORCE_HYPERLINKS: "1" });
 });
 
 test("the global environment is set in one tmux call, keeping values that end in a semicolon", () => {

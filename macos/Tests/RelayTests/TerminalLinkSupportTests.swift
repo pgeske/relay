@@ -214,7 +214,7 @@ struct TerminalLinkSupportTests {
 
     @Test
     func `parses combined tmux geometry and capture-pane output`() {
-        let raw = "0 0 96 32 1\nfirst line\nsecond line\n"
+        let raw = "0 0 96 32 1 %7 12\nfirst line\nsecond line\n"
         let snapshot = PaneSnapshot.parse(tmuxOutput: raw)
         #expect(
             snapshot
@@ -225,6 +225,8 @@ struct TerminalLinkSupportTests {
                     paneWidth: 96,
                     paneHeight: 32,
                     statusTopRows: 1,
+                    ompPaneID: "%7",
+                    scrollOffset: 12,
                 ),
         )
         #expect(snapshot?.paneCoordinate(forViewportRow: 0, column: 5) == nil)
