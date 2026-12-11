@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { open, readFile } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { OMP_AGENT_DIR, fileSize } from "./sessionFile.ts";
+import { OMP_AGENT_DIR } from "./sessionFile.ts";
 
 /** A chat model the phone can switch to, as listed by `omp models --json`. */
 export type ModelOption = {
@@ -95,54 +95,61 @@ export async function configuredDefaults(): Promise<ModelState> {
   return { model: role.model, thinkingLevel: role.thinkingLevel ?? defaultLevel };
 }
 
-/** Per-file scan result; session files are append-only, so only new bytes are read on each poll. */
-type ScanCache = { offset: number; partial: string; state: ModelState };
+/** Only confirmed journal entries count for a handoff, never defaults or optimistic phone choices. */
+type JournalState = ModelState & { handoffId?: string; modelChangeId?: string; turnId?: string };
+type ScanCache = { inode: number; offset: number; partial: string; state: JournalState };
 const scanCache = new Map<string, ScanCache>();
 
-function applyLine(line: string, state: ModelState): void {
-  // Cheap substring checks first: most lines are large message entries we do not need to parse.
-  if (line.includes('"type":"model_change"')) {
-    const entry = JSON.parse(line) as { model?: unknown };
-    if (typeof entry.model === "string") state.model = entry.model;
-  } else if (line.includes('"type":"thinking_level_change"')) {
-    const entry = JSON.parse(line) as { thinkingLevel?: unknown };
-    if (typeof entry.thinkingLevel === "string") state.thinkingLevel = entry.thinkingLevel;
-  } else if (line.includes('"role":"assistant"') && line.startsWith('{"type":"message"')) {
+function applyLine(line: string, state: JournalState): void {
+  if (line.startsWith('{"type":"compaction"')) {
+    const entry = JSON.parse(line);
+    state.handoffId = entry.method === "handoff" && entry.summary?.trim() ? entry.id : undefined;
+  } else if (line.startsWith('{"type":"model_change"')) {
+    const entry = JSON.parse(line);
+    if (typeof entry.model === "string") {
+      state.model = entry.model;
+      state.modelChangeId = entry.id;
+    }
+  } else if (line.startsWith('{"type":"thinking_level_change"')) {
+    const entry = JSON.parse(line);
+    state.thinkingLevel = entry.configured ?? entry.thinkingLevel ?? null;
+  } else if (line.startsWith('{"type":"message"') && (line.includes('"role":"assistant"') || line.includes('"role":"user"'))) {
+    const { id, message } = JSON.parse(line);
+    if (message.role === "user" || message.role === "assistant") state.turnId = id;
     // A retry fallback changes the model without a model_change entry; the reply records it.
-    const entry = JSON.parse(line) as { message?: { provider?: unknown; model?: unknown } };
-    const { provider, model } = entry.message ?? {};
-    if (typeof provider === "string" && typeof model === "string") state.model = `${provider}/${model}`;
+    if (message.role === "assistant" && typeof message.provider === "string" && typeof message.model === "string") {
+      state.model = `${message.provider}/${message.model}`;
+    }
   }
 }
 
-async function scanSessionFile(path: string): Promise<ModelState> {
-  const size = await fileSize(path);
-  let cached = scanCache.get(path);
-  if (!cached || size < cached.offset) {
-    cached = { offset: 0, partial: "", state: { model: null, thinkingLevel: null } };
-    scanCache.set(path, cached);
-  }
-  if (size === cached.offset) return cached.state;
-
+/** Read only appended bytes on each poll. omp may also atomically rewrite the file on compaction. */
+export async function scanSessionFile(path: string): Promise<JournalState> {
+  const info = await stat(path).catch(() => null);
+  const cached = scanCache.get(path);
+  if (!info) return { model: null, thinkingLevel: null };
+  const previous = cached && cached.inode === info.ino && cached.offset <= info.size ? cached : undefined;
+  if (previous?.offset === info.size) return previous.state;
+  const offset = previous?.offset ?? 0;
   const file = await open(path, "r");
-  const buffer = Buffer.allocUnsafe(size - cached.offset);
+  const buffer = Buffer.allocUnsafe(info.size - offset);
   try {
-    await file.read(buffer, 0, buffer.length, cached.offset);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
+    const lines = ((previous?.partial ?? "") + buffer.toString("utf8", 0, bytesRead)).split("\n");
+    const partial = lines.pop() ?? "";
+    const state = previous ? { ...previous.state } : { model: null, thinkingLevel: null };
+    for (const line of lines) {
+      try {
+        applyLine(line, state);
+      } catch {
+        // A malformed line never changes the model; skip it.
+      }
+    }
+    scanCache.set(path, { inode: info.ino, offset: offset + bytesRead, partial, state });
+    return state;
   } finally {
     await file.close();
   }
-  cached.offset = size;
-
-  const lines = (cached.partial + buffer.toString("utf8")).split("\n");
-  cached.partial = lines.pop() ?? "";
-  for (const line of lines) {
-    try {
-      applyLine(line, cached.state);
-    } catch {
-      // A malformed line never changes the model; skip it.
-    }
-  }
-  return cached.state;
 }
 
 /**

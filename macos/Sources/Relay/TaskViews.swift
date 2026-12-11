@@ -456,6 +456,9 @@ struct TaskDetailsPopover: View {
                     if let session = card.session {
                         Divider()
                         TaskSessionLine(card: card, session: session)
+                        if !card.isIdea && card.stage != "done" {
+                            TaskModelRow(id: card.id, session: session)
+                        }
                     }
                     if !card.prs.isEmpty {
                         Divider()

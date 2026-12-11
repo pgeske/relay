@@ -156,6 +156,18 @@ struct BoardClient: Sendable {
         try await post("api/board/tasks/actions/edit", body: try JSONEncoder().encode(edit))
     }
 
+    func taskModel(_ id: Int) async throws -> TaskModelState {
+        let (data, response) = try await send("api/board/tasks/\(id)/model")
+        guard response.statusCode == 200 else {
+            throw BoardError.server(status: response.statusCode, message: Self.message(in: data) ?? "Couldn't load the session model.")
+        }
+        return try JSONDecoder().decode(TaskModelState.self, from: data)
+    }
+
+    func switchModel(_ id: Int, change: TaskModelChange) async throws -> ActionResult {
+        try await post("api/board/tasks/\(id)/model", body: try JSONEncoder().encode(change))
+    }
+
     /// The models omp can start a task's sessions on, and its default.
     func models() async throws -> ModelChoices {
         let (data, response) = try await send("api/models")
@@ -201,6 +213,8 @@ struct BoardClient: Sendable {
 
         // A step can wait for a closed session to reopen, and the board for GitHub: be patient.
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(server.port)/\(path)")!, timeoutInterval: 120)
+        // A handoff can take several minutes before omp confirms the model change.
+        if method == "POST" && path.hasSuffix("/model") { request.timeoutInterval = 420 }
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
