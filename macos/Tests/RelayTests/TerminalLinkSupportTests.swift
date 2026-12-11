@@ -10,11 +10,11 @@ struct TerminalLinkSupportTests {
     @Test
     func `expands parenthesized multi-line wrapped URL from line 1`() {
         let lines = [
-            " 1. Click the workflow link",
-            "    (https://example.com/workflow-starter?context=prod&taskqueue=deployments&workflowType=deploy",
-            "    ment.RunPlanForCommit&args=ewogICAgImFjY291bnRJZCI6ICIxMjM0NTY3ODkwMTIiLAogICAgImVudg",
-            "    iOiAicHJvZCIsCiAgICAicmVwbzI6ICJhY21lL2luZnJhIgp9Cg==) and hit Start",
-            "    Workflow for acme/infra#5071 (https://github.com/acme/infra/pull/5071).",
+            " 1. Click the build link",
+            "    (https://example.com/builds/run?env=prod&queue=builds&job=ReleaseBuild&payload=eyJhY2N",
+            "    vdW50IjoiMTIzNDU2Nzg5MDEyIiwiZW52IjoicHJvZCIsInJlcG8iOiJhY21lL2FwaSIsInJlZiI6Im1haW4i",
+            "    LCJ0YXJnZXQiOiJ1cy1lYXN0LTEifQ==) and hit Start",
+            "    Build for acme/api#5071 (https://github.com/acme/api/pull/5071).",
         ]
         let snapshot = PaneSnapshot(
             lines: lines,
@@ -25,7 +25,7 @@ struct TerminalLinkSupportTests {
             statusTopRows: 1,
         )
 
-        let fragment = "https://example.com/workflow-starter?context=prod&taskqueue=deployments&workflowType=deploy"
+        let fragment = "https://example.com/builds/run?env=prod&queue=builds&job=ReleaseBuild&payload=eyJhY2N"
         let expanded = WrappedURLExpander.expand(
             fragment: fragment,
             in: snapshot,
@@ -34,17 +34,17 @@ struct TerminalLinkSupportTests {
 
         #expect(
             expanded
-                == "https://example.com/workflow-starter?context=prod&taskqueue=deployments&workflowType=deployment.RunPlanForCommit&args=ewogICAgImFjY291bnRJZCI6ICIxMjM0NTY3ODkwMTIiLAogICAgImVudgiOiAicHJvZCIsCiAgICAicmVwbzI6ICJhY21lL2luZnJhIgp9Cg==",
+                == "https://example.com/builds/run?env=prod&queue=builds&job=ReleaseBuild&payload=eyJhY2NvdW50IjoiMTIzNDU2Nzg5MDEyIiwiZW52IjoicHJvZCIsInJlcG8iOiJhY21lL2FwaSIsInJlZiI6Im1haW4iLCJ0YXJnZXQiOiJ1cy1lYXN0LTEifQ==",
         )
     }
 
     @Test
     func `clicking continuation lines 2 and 3 resolves the full wrapped URL`() {
         let lines = [
-            " 1. Click the workflow link",
-            "    (https://example.com/workflow-starter?context=prod&taskqueue=deployments&workflowType=deploy",
-            "    ment.RunPlanForCommit&args=ewogICAgImFjY291bnRJZCI6ICIxMjM0NTY3ODkwMTIiLAogICAgImVudg",
-            "    iOiAicHJvZCIsCiAgICAicmVwbzI6ICJhY21lL2luZnJhIgp9Cg==) and hit Start",
+            " 1. Click the build link",
+            "    (https://example.com/builds/run?env=prod&queue=builds&job=ReleaseBuild&payload=eyJhY2N",
+            "    vdW50IjoiMTIzNDU2Nzg5MDEyIiwiZW52IjoicHJvZCIsInJlcG8iOiJhY21lL2FwaSIsInJlZiI6Im1haW4i",
+            "    LCJ0YXJnZXQiOiJ1cy1lYXN0LTEifQ==) and hit Start",
         ]
         let snapshot = PaneSnapshot(
             lines: lines,
@@ -54,18 +54,18 @@ struct TerminalLinkSupportTests {
             paneHeight: 32,
             statusTopRows: 1,
         )
-        let expected = "https://example.com/workflow-starter?context=prod&taskqueue=deployments&workflowType=deployment.RunPlanForCommit&args=ewogICAgImFjY291bnRJZCI6ICIxMjM0NTY3ODkwMTIiLAogICAgImVudgiOiAicHJvZCIsCiAgICAicmVwbzI6ICJhY21lL2luZnJhIgp9Cg=="
+        let expected = "https://example.com/builds/run?env=prod&queue=builds&job=ReleaseBuild&payload=eyJhY2NvdW50IjoiMTIzNDU2Nzg5MDEyIiwiZW52IjoicHJvZCIsInJlcG8iOiJhY21lL2FwaSIsInJlZiI6Im1haW4iLCJ0YXJnZXQiOiJ1cy1lYXN0LTEifQ=="
 
         // Viewport row 3 = pane row 2 (continuation line 1), viewport row 4 = pane row 3 (final line).
         #expect(WrappedURLExpander.url(atViewportRow: 3, column: 15, in: snapshot) == expected)
         #expect(WrappedURLExpander.url(atViewportRow: 4, column: 20, in: snapshot) == expected)
         // Clicking prose after the closing ')' on the final line does NOT trigger the URL.
-        #expect(WrappedURLExpander.url(atViewportRow: 4, column: 64, in: snapshot) == nil)
+        #expect(WrappedURLExpander.url(atViewportRow: 4, column: 42, in: snapshot) == nil)
     }
 
     @Test
     func `expands bare hard-wrapped URL without parentheses`() {
-        let line1 = "  https://example.com/very/long/path/segment/that/reaches/all/the/way/to/the/right/edge/col95"
+        let line1 = "  https://example.com/very/long/path/segment/that/reaches/all/the/way/to/the/right/edge/col95aa"
         let line2 = "  /continued/query?token=abcdef123456."
         let snapshot = PaneSnapshot(
             lines: [line1, line2],
@@ -76,7 +76,7 @@ struct TerminalLinkSupportTests {
             statusTopRows: 1,
         )
 
-        let fragment = "https://example.com/very/long/path/segment/that/reaches/all/the/way/to/the/right/edge/col95"
+        let fragment = "https://example.com/very/long/path/segment/that/reaches/all/the/way/to/the/right/edge/col95aa"
         let expanded = WrappedURLExpander.expand(fragment: fragment, in: snapshot)
 
         #expect(expanded == fragment + "/continued/query?token=abcdef123456")
@@ -123,6 +123,33 @@ struct TerminalLinkSupportTests {
         let expanded = WrappedURLExpander.expand(fragment: "https://example.com/docs", in: snapshot)
         #expect(expanded == "https://example.com/docs")
         #expect(WrappedURLExpander.url(atViewportRow: 2, column: 2, in: snapshot) == nil)
+    }
+
+    @Test
+    func `does not join a bare URL ending near the edge with wrapped prose on the next line`() {
+        let shortWordLines = [
+            "Check the migration notes at https://example.com/docs/guides/getting-started/overview-page",
+            "for more details.",
+        ]
+        let longWordLines = [
+            "Check the migration notes at https://example.com/docs/guides/getting-started/overview-page",
+            "documentation for details.",
+        ]
+        let url = "https://example.com/docs/guides/getting-started/overview-page"
+        #expect(shortWordLines[0].count == 90)
+
+        for lines in [shortWordLines, longWordLines] {
+            let snapshot = PaneSnapshot(
+                lines: lines,
+                paneTop: 0,
+                paneLeft: 0,
+                paneWidth: 96,
+                paneHeight: 20,
+                statusTopRows: 1,
+            )
+            #expect(WrappedURLExpander.expand(fragment: url, in: snapshot) == url)
+            #expect(WrappedURLExpander.url(atViewportRow: 2, column: 1, in: snapshot) == nil)
+        }
     }
 
     @Test

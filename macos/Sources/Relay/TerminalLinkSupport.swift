@@ -531,9 +531,8 @@ enum WrappedURLExpander {
         if expectingLeftBorder {
             guard let leftBorder = layout.leftBorderCol else { return nil }
             col = leftBorder + 1
-        } else if let leftBorder = layout.leftBorderCol {
+        } else if layout.leftBorderCol != nil {
             // A standalone line outside a box shouldn't jump into a bordered box.
-            _ = leftBorder
             return nil
         }
 
@@ -560,7 +559,9 @@ enum WrappedURLExpander {
             }
         }
 
-        let wrapThreshold = max(32, paneWidth - 12)
+        // A hard-wrapped bare URL fills right up to the pane's wrap margin; requiring it to
+        // reach within 2 columns of `paneWidth` avoids joining word-wrapped prose after a URL.
+        let wrapThreshold = max(32, paneWidth - 2)
         if endCol >= wrapThreshold {
             return true
         }
