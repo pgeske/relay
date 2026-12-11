@@ -44,6 +44,16 @@ extension TaskCard {
     }
 }
 
+/// Keep distinguishing variants like (Thinking) and any launch effort, but omit vendor credits.
+private func compactLabel(_ label: String) -> String {
+    guard let start = label.range(of: " (") else { return label }
+    let suffix = label[start.lowerBound...]
+    for vendor in [" (OpenAI)", " (Google)", " (Anthropic)"] where suffix.hasPrefix(vendor) {
+        return String(label[..<start.lowerBound]) + suffix.dropFirst(vendor.count)
+    }
+    return label
+}
+
 /// One quiet control for launch settings and live sessions. The full session is read only on click.
 struct TaskModelRow: View {
     let card: TaskCard
@@ -57,25 +67,22 @@ struct TaskModelRow: View {
         let shipped = card.stage == "done"
         let space = Zoom.shared.spacingScale
         Button { picking = true } label: {
-            HStack(spacing: 4 * space) {
+            HStack(spacing: 3 * space) {
                 if busy { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "cpu") }
-                Text(label).lineLimit(1).truncationMode(.middle)
+                Text(compactLabel(label)).lineLimit(1).truncationMode(.middle)
                 if !shipped {
-                    Image(systemName: "chevron.down").font(.zoomed(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.zoomed(size: 8, weight: .medium))
                 }
             }
-            .font(.zoomed(.caption).weight(.medium))
-            .foregroundStyle(hovering || picking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 6 * space)
+            .font(.zoomed(.caption))
+            .foregroundStyle(hovering || picking ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
             .padding(.vertical, 2 * space)
-            .background(hovering || picking ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.65)), in: .capsule)
-            .contentShape(.capsule)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(shipped || busy)
         .onHover { hovering = $0 && !shipped && !busy }
-        .help(shipped ? label : card.hasModelSession ? "\(label) — switch model or thinking level" : "Choose the model this task starts on")
+        .help(shipped ? label : card.hasModelSession ? "\(label) — switch model or thinking level" : "\(label) — choose the model this task starts on")
         .accessibilityLabel("Model: \(label)")
         .popover(isPresented: $picking, arrowEdge: .bottom) {
             TaskModelPopover(card: card) { picking = false }
