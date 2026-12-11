@@ -147,20 +147,27 @@ struct NotePopover: View {
 
     var body: some View {
         let steps = card.steps.filter { note.steps.contains($0.action) }
+        let intent = card.reviewLink != nil && note.steps.contains("approve-plan")
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(note.title).font(.zoomedHeadline)
+                Label(note.title, systemImage: note.symbol).font(.zoomedHeadline)
                 Text(card.ref).foregroundStyle(.secondary)
                 Spacer()
                 Text(note.at, format: .relative(presentation: .named)).foregroundStyle(.secondary)
             }
             Text(card.title).font(.zoomed(.callout)).foregroundStyle(.secondary)
             Divider()
-            ScrollView { MarkdownText(text: note.text) }
+            ScrollView { MarkdownText(text: note.text, style: intent ? .intent : .review) }
                 .frame(maxHeight: 420)
                 .scrollBounceBehavior(.basedOnSize)
             if !steps.isEmpty || card.session != nil {
                 Divider()
+                if intent, !steps.isEmpty {
+                    Text("Only this revision can be approved on GitHub, and only if the independent review passes.")
+                        .font(.zoomed(.callout))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     if let session = card.session {
                         SecondaryActionButton(
@@ -470,7 +477,7 @@ struct TaskDetailsPopover: View {
                     if let plan = card.plan {
                         Divider()
                         DisclosureGroup(isExpanded: $planExpanded) {
-                            MarkdownText(text: plan.text)
+                            MarkdownText(text: plan.text, style: card.reviewLink == nil ? .review : .intent)
                                 .padding(.top, 4)
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -497,7 +504,7 @@ struct TaskDetailsPopover: View {
                         Text(finish.awaiting || card.stage == "done" ? "What the agent delivered" : "Last delivery (sent back)")
                             .font(.zoomed(.callout).weight(.semibold))
                             .foregroundStyle(.secondary)
-                        MarkdownText(text: text)
+                        MarkdownText(text: text, style: .review)
                     }
                     if !card.history.isEmpty {
                         Divider()

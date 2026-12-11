@@ -32,7 +32,7 @@ struct DetailPopover: View {
             Divider()
             if let summary = detail.summary {
                 ScrollView {
-                    summaryText(summary)
+                    MarkdownText(text: summary, style: .review)
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { textHeight = $0 }
                 }
                 .frame(height: min(max(textHeight, 1), maximumTextHeight))
@@ -46,15 +46,5 @@ struct DetailPopover: View {
         .padding(16)
         .frame(width: 460 * Zoom.shared.scale)
         .relayTheme(.presented)
-    }
-
-    /// Agents write a little Markdown (code spans, bold, links); line breaks are theirs too.
-    private func summaryText(_ summary: String) -> some View {
-        let markdown = try? AttributedString(markdown: summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-        return Text(markdown ?? AttributedString(summary))
-            .textSelection(.enabled)
-            .lineSpacing(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

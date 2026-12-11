@@ -244,7 +244,7 @@ async function recordForgottenSteps(sessionFile: string, messages: Message[], mo
 
     const pr = await fetchPullRequest(sourceFor(loadBoardConfig(), repo), repo, number);
     if (pr.state !== "OPEN" || !(await stillCurrent())) continue;
-    const summary = `Relay recorded this from the session, which stopped without recording it. The agent's last message:\n\n${lastAgentText(fromRequest) ?? "(none)"}`;
+    const summary = `### From the agent’s last message\n\n${lastAgentText(fromRequest) ?? "(none)"}`;
     const at = new Date().toISOString();
     const store = openBoardStore();
     try {
@@ -355,7 +355,7 @@ export function recordRecoveredReview(store: Database, run: FinishedReviewerRun,
   if (existing && existing.reviewedAt > run.finishedAt) return;
   const alongside = existing && existing.headSha === pr.headSha && existing.reviewedAt >= run.startedAt ? existing : null;
   const findings = found + (alongside?.findings ?? 0);
-  const report = `Relay recorded this from the session, which ran the reviewer on its own and didn't record it. The reviewer's report:\n\n${run.output}`;
+  const report = `### Recovered reviewer report\n\n${run.output}`;
   const summary = alongside ? `${alongside.summary ?? ""}\n\n---\n\n${report}`.trim() : report;
   recordAgentReview(store, { repo: pr.repo, number: pr.number, headSha: pr.headSha, verdict: findings === 0 ? "passed" : "findings", findings, summary, reviewedAt: run.finishedAt });
   console.log(`watcher: recorded reviewer run ${run.id} as the review of ${pr.repo}#${pr.number}: ${found} findings`);

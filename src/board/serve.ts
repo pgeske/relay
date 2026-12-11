@@ -49,6 +49,12 @@ export function isLocalRequest(req: IncomingMessage): boolean {
 
 export type BoardActionResult = { status: number; message: string; silent?: boolean; openedSession?: boolean };
 
+/** Shared by the task and PR boards. This applies to private notes, not drafted replies. */
+export const SUMMARY_STYLE =
+  "For each board --summary, write for a five-second skim. Open with one short sentence in everyday words: the outcome or proposed change and why it matters. " +
+  "Flag any decision or risk up front. Leave a blank line, then use short Markdown bullets with a relevant emoji and **bold label** (e.g. 🔎 **Checked:**). " +
+  "Aim for 2–5 bullets, one idea each. Use a concrete example or number instead of jargon. Keep every finding and caveat; skip empty sections. Don't reformat drafted replies.";
+
 export interface ReviewPromptOptions {
   /** True when relay triggered the review proactively rather than a manual click on the board. */
   auto?: boolean;
@@ -74,7 +80,7 @@ export function reviewPrompt(url: string, options: ReviewPromptOptions = {}): st
       `Repeat up to 3 rounds until it passes (\`--passed\`); only stop and ask me if a finding genuinely requires a product or design decision. ` +
       `${ciStep}` +
       `Before stopping, update this session's relay task if it is on one (\`--blocked-on others\` once ready for human review, \`--blocked-on hold\` while waiting on CI/freeze, or \`--blocked-on me\` only if you need my decision). ` +
-      `Then tell me what was found and fixed.`
+      `Then tell me what was found and fixed. ${SUMMARY_STYLE}`
     );
   }
   const intro = auto
@@ -89,7 +95,7 @@ export function reviewPrompt(url: string, options: ReviewPromptOptions = {}): st
     `only stop and ask me if a finding genuinely requires a product or design decision. ` +
     `${ciStep}` +
     `Before stopping, update this session's relay task if it is on one (\`--blocked-on others\` once ready for human review, \`--blocked-on hold\` while waiting on CI/freeze, or \`--blocked-on me\` only if you need my decision). ` +
-    `Then tell me what it found and what you fixed.`
+    `Then tell me what it found and what you fixed. ${SUMMARY_STYLE}`
   );
 }
 
@@ -115,7 +121,7 @@ export function fixCiPrompt(url: string, options: { auto?: boolean } = {}): stri
     `\`relay board ci-fix ${url} --fixed --summary -\`, putting what failed, whether it was flaky, and what you did on stdin (a heredoc); ` +
     `if you can't fix it, record \`--not-fixed\` with why. ` +
     `If you pushed code changes, also run a reviewer agent on the updated commit, address any actionable findings, and record \`relay board review ${url} --passed|--findings <n> --summary -\`. ` +
-    `Before stopping, update this session's relay task if it is on one. Then tell me how it went.`
+    `Before stopping, update this session's relay task if it is on one. Then tell me how it went. ${SUMMARY_STYLE}`
   );
 }
 
@@ -146,7 +152,7 @@ export function addressFeedbackPrompt(url: string, { feedback }: Pick<PromptCont
     `Then record it with \`relay board feedback ${url} --addressed --summary -\`, putting on stdin (a heredoc) each piece of feedback with what you changed or why not, ` +
     `and the reply you drafted; if you can't address it, record \`--not-addressed\` with why. ` +
     `If you pushed code changes, also run a reviewer agent on the updated commit, address any actionable findings, record \`relay board review ${url} --passed|--findings <n> --summary -\`, and check CI. ` +
-    `Before stopping, update this session's relay task if it is on one (\`--blocked-on me --reason "Post drafted PR replies"\` if replies wait on me). Then tell me what you changed and show me the replies.`
+    `Before stopping, update this session's relay task if it is on one (\`--blocked-on me --reason "Post drafted PR replies"\` if replies wait on me). Then tell me what you changed and show me the replies. ${SUMMARY_STYLE}`
   );
 }
 

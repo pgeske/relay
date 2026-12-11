@@ -4,18 +4,62 @@ import SwiftUI
 /// numbered and bulleted lists with hanging indents, headings, code blocks, quotes, and tables.
 /// Line breaks are the agent's, as they wrote them.
 struct MarkdownText: View {
+    enum Style { case standard, review, intent }
+
     let text: String
+    var style: Style = .standard
 
     var body: some View {
+        // Relay prefixes intent notes with the exact review target. Keep it visible, but
+        // give the agent's first sentence, not the URL, the emphasis.
+        if style == .intent, let target = IntentReference(text) {
+            VStack(alignment: .leading, spacing: 8 * Zoom.shared.scale) {
+                HStack {
+                    Text(target.link)
+                    Text(target.commit).monospaced().foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                .font(.zoomed(.callout))
+                blocks(target.brief)
+            }
+        } else {
+            blocks(text)
+        }
+    }
+
+    private func blocks(_ text: String) -> some View {
         let blocks = MarkdownBlock.parse(text)
-        VStack(alignment: .leading, spacing: 0) {
+        let scale = Zoom.shared.scale
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                MarkdownBlockView(block: block)
-                    .padding(.top, index == 0 ? 0 : block.spacing(after: blocks[index - 1]) * Zoom.shared.scale)
+                if index == 0, style != .standard, block.isShortLead {
+                    MarkdownBlockView(block: block)
+                        .font(.zoomed(.body).weight(.medium))
+                        .padding(10 * scale)
+                        .background(ThemeStore.shared.current.accent.opacity(0.12), in: .rect(cornerRadius: 8 * scale))
+                } else {
+                    MarkdownBlockView(block: style == .standard ? block : block.reviewItem)
+                        .padding(.top, index == 0 ? 0 : block.spacing(after: blocks[index - 1]) * scale)
+                }
             }
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct IntentReference {
+    let link: AttributedString
+    let commit: String
+    let brief: String
+
+    init?(_ text: String) {
+        guard let match = text.prefixMatch(of: #/(https://github\.com/([\w-]+/[\w.-]+)/pull/([1-9]\d*)) · ([0-9a-f]{10})\n\n/#),
+              let url = URL(string: String(match.1)) else { return nil }
+        var link = AttributedString("\(match.2) #\(match.3)")
+        link.link = url
+        self.link = link
+        commit = String(match.4)
+        brief = String(text[match.range.upperBound...])
     }
 }
 
@@ -40,6 +84,25 @@ struct MarkdownBlock {
     var item: Int?
     var list: Int?
     var table: Int?
+
+    /// Don't turn a whole report, quoted feedback or the first step of a list into a headline.
+    var isShortLead: Bool {
+        guard case .paragraph = kind, depth == 0, !quoted else { return false }
+        let characters = content.characters
+        return characters.count <= 160 && !characters.contains(where: \.isNewline)
+    }
+
+    /// Use a leading emoji as the bullet so wrapped lines line up under the label.
+    var reviewItem: Self {
+        guard marker == "•", case .paragraph = kind,
+              let icon = content.characters.first,
+              icon.unicodeScalars.first?.properties.isEmojiPresentation == true || icon.unicodeScalars.contains("\u{FE0F}"),
+              content.characters.dropFirst().first == " ", content.runs.first?.link == nil else { return self }
+        var item = self
+        item.marker = String(icon)
+        item.content.characters.removeFirst(2)
+        return item
+    }
 
     /// Space above this block when it follows `previous`, at 100% zoom: items of one list sit
     /// close together, a heading stands apart from what came before it.
