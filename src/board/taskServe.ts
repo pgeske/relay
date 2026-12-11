@@ -11,7 +11,7 @@ import { liveSessions } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
 import { readSessionHeader } from "./owners.ts";
 import { isReviewLink, resumeReviewPrompt, reviewPrompt } from "./prReview.ts";
-import { ActionError, modelArgs, openAgentTab, promptSession, showSession, type BoardActionResult } from "./serve.ts";
+import { ActionError, SUMMARY_STYLE, modelArgs, openAgentTab, promptSession, showSession, type BoardActionResult } from "./serve.ts";
 import { openBoardStore } from "./store.ts";
 import { SESSION_ACTIONS, TASK_ACTIONS, primarySession, sessionsByTask, type SessionAction, type TaskAction, type TaskSessionLink } from "./taskBoard.ts";
 import { readSessionInfo } from "./taskCommand.ts";
@@ -46,7 +46,8 @@ const MAX_TASK_BODY_BYTES = 30 * 1024 * 1024;
 
 /** How a session hands its task back: you look it over and ship it before it counts as done. */
 const FINISH_ASK =
-  "When it's finished, run `relay task done --summary -` with what you did and how you checked it (on stdin, through a heredoc): I look it over and ship it from the board before it counts as done.";
+  "When it's finished, run `relay task done --summary -` with what you did and how you checked it (on stdin, through a heredoc): I look it over and ship it from the board before it counts as done. " +
+  SUMMARY_STYLE;
 
 /** How the board's prompts ask an agent to say what it stops for, so "Needs you" only shows when the user really has a move. */
 const WAIT_ASK =
@@ -99,7 +100,7 @@ function refreshPrompt(task: Task): string {
     `I may have sent a Slack message you drafted or done something else you asked of me, and CI, reviewers, or other teams may have moved. ` +
     `Check where the task stands now by looking things up, not from memory, then bring the card up to date as the relay skill's Tasks section says: ` +
     `\`relay task update --status "<where it stands>"\`, with \`--blocked-on me\`, \`--blocked-on others\` (people you can bump), or \`--blocked-on hold\` (unmovable: freeze, date, other tasks, CI, bake) while it still waits, or \`relay task done --summary -\` if it's finished. ` +
-    `If that frees you to carry on with work I already gave you the go-ahead for, carry on; otherwise just report.`
+    `If that frees you to carry on with work I already gave you the go-ahead for, carry on; otherwise just report. ${SUMMARY_STYLE}`
   );
 }
 

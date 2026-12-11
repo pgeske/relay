@@ -23,12 +23,21 @@ relay task new "Roll out the new cache to staging" --status "Reading the rollout
 - The title says the outcome in a few plain words. `--details -` takes a longer description on stdin.
 - By default the user approves your plan before you carry it out (below). Add `--skip-plan` when there's nothing to plan, or the user already told you exactly what to do.
 
+**Writing for the board.** People read `--summary` in a small popover. Give them the point in five seconds:
+
+- Start with one short sentence: what changes for them or what you found. Put a decision or risk up front. No title or recap of the task.
+- Leave a blank line. Use short Markdown bullets with a relevant emoji and **bold label**. One idea each, most important first. Prefer a concrete example or number over jargon.
+- For **Review Intent**, explain before → after, then 💡 **Why now**, ⚙️ **How it works** and ⚖️ **Tradeoff**. This is the proposal, not the independent verdict.
+- Aim for one screen (2–5 bullets). Keep all findings, caveats and checks that matter. Skip filler and empty sections. This format is for board notes, not replies you draft for someone else.
+
 **2. Plans.** Unless the task skips plan approval, record your plan and then stop until the user approves it on the board (they press **Approve Plan**, which tells you to go ahead):
 
 ```sh
 relay task plan --summary - <<'EOF'
-1. Turn the cache on in the staging config.
-2. Apply one datacenter, check search latency, then the rest.
+Try the search cache in one staging datacenter before turning it on everywhere in staging.
+
+- 🧪 **First:** Compare search speed and errors with the cache on and off.
+- 🛑 **Stop if:** Searches get slower or errors rise. Otherwise roll out to the rest.
 EOF
 ```
 
@@ -54,7 +63,10 @@ relay task update --blocked-on others --bumped --reason "Bumped the storage team
 
 ```sh
 relay task done --status "Rolled out to every staging datacenter" --summary - <<'EOF'
-Rolled the cache out to all 6 staging datacenters. Search p99 stayed under 120ms in each (dashboard checked after every one); no errors in the logs.
+The search cache is live in **all 6 staging datacenters**.
+
+- ⏱️ **Speed:** 99% of searches took under 120 ms in each datacenter.
+- 🔎 **Errors:** None in the logs after rollout.
 EOF
 ```
 
@@ -116,12 +128,16 @@ GitHub can't tell whether a reviewer agent looked at a PR, so record it. Do this
 
 ```sh
 relay board review <pr-url> --passed --summary - <<'EOF'
-Found nothing to change. Checked the mount role list against callers; no side effects.
+No changes needed.
+
+- 🔎 **Checked:** All callers still have the mount roles they need.
 EOF
 
 relay board review <pr-url> --findings 2 --summary - <<'EOF'
-1. retry.go: the backoff never resets after a success, so later failures wait the maximum.
-2. No test covers the empty-config path.
+Two issues could delay retries or hide a configuration bug.
+
+- 🐛 **Retry delay:** `retry.go` never resets the wait after success. The next failure waits the maximum.
+- 🧪 **Test gap:** Nothing covers an empty config.
 EOF
 ```
 
