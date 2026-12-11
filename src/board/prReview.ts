@@ -25,7 +25,11 @@ export function reviewStep(db: Database, id: number, url: string, head: string, 
       recordPlan(db, id, brief, new Date().toISOString(), { pr, head });
       return "Intent ready. Keep the independent review running; report its verdict even if intent hasn't been approved yet.";
     }
-    if (target?.pr !== pr || target.head !== head) throw new Error("missing or stale intent; review the current commit afresh");
+    if (!target) {
+      if (step === "check") return "WAIT: no intent recorded yet. Record the first brief with --summary -. No GitHub or Slack writes.";
+      throw new Error("record the intent with --summary - before reporting a verdict");
+    }
+    if (target.pr !== pr || target.head !== head) throw new Error("stale intent; review the current commit afresh");
     if (step !== "check") {
       if (target.verdict && target.verdict !== step) throw new Error("verdict already recorded; start a fresh review");
       target.verdict = step;
@@ -41,8 +45,8 @@ export function reviewStep(db: Database, id: number, url: string, head: string, 
   }).immediate();
 }
 
-const outcomes = `Before any writes, re-fetch the open PR, verify the same head, and run the same review command with --check. If the head changes, restart both review and intent for the new SHA. Never act on a failed check, stale result, or incomplete review. Avoid duplicate writes on resume; never submit or disturb existing pending reviews.
-- WAIT: no GitHub or Slack writes. If only my decision remains, stop for Approve Intent; the card already waits on me.
+const outcomes = `Before each write, re-fetch the open PR, verify the same head, and run the same review command with --check. If the head changes, restart both review and intent for the new SHA. Never use a failed check, stale result, or incomplete review for GitHub or Slack writes. Avoid duplicate writes on resume; never submit or disturb existing pending reviews.
+- WAIT: no GitHub or Slack writes. On a new task, WAIT with no intent means record the first brief in Relay with --summary -. Once the independent review finishes, record its verdict in Relay even if my decision is pending. If only my decision remains, stop for Approve Intent; the card already waits on me.
 - APPROVE only: I authorize GitHub approval only when I click Approve Intent and the independent reviewer passes that exact commit. Use a GitHub APPROVE review pinned to commit_id, verify success on the current head, then react :pr-stamp-approve: on the Slack request.
 - FEEDBACK ONLY: leave actionable inline comments on the reviewed lines in one PENDING GitHub review (commit_id, omit event). Never publish, request changes or approve. Once verified, react :comment: on the Slack request and use slack_send_message_draft for a short casual thread reply: “left a few comments” plus one plain-English sentence on what needs changing. Tell me to submit the pending review before sending the draft.
 Use only Slack MCP. Never send or schedule. React on the exact supplied message; draft under its thread root. For a bare PR link, look for a unique matching review request by URL. If uncertain, skip Slack writes and include any draft in the handoff. Report any missing access or partial result honestly.`;
