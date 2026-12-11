@@ -19,9 +19,13 @@ final class SessionsTerminalController {
     private(set) var generation = 0
     /// Live title reported by Ghostty (reflects tmux's active window title).
     private(set) var title = ""
+    /// Destination URL under the pointer while holding Cmd over a link.
+    private(set) var hoveredLink: String?
 
     private var titleObservation: AnyObject?
-
+    private var rawHoveredLink: String?
+    private var hoverExpandTask: Task<Void, Never>?
+    private weak var terminalView: RelayTerminalView?
     /// Ensures a live terminal session exists and toggles rendering + keyboard focus for visibility.
     func setVisible(_ visible: Bool, focus: Bool = true) {
         if visible {
@@ -34,6 +38,7 @@ final class SessionsTerminalController {
             }
         } else {
             terminalState?.isSurfaceVisible = false
+            clearHoveredLink()
             resignFocusIfNeeded()
         }
     }
@@ -62,21 +67,36 @@ final class SessionsTerminalController {
         let state = TerminalViewState(controller: controller)
         state.configuration = RelayTerminalCommand.surfaceOptions()
         state.isSurfaceVisible = true
-        state.onOpenURL = { urlString, _ in
-            guard let url = URL(string: urlString),
-                  let scheme = url.scheme?.lowercased(),
-                  ["http", "https", "mailto"].contains(scheme)
-            else { return false }
-            return NSWorkspace.shared.open(url)
+        state.makePlatformView = { [weak self, weak state] in
+            let view = RelayTerminalView(frame: .zero)
+            self?.terminalView = view
+            view.onClearHoverLink = { [weak self] in
+                self?.clearHoveredLink()
+            }
+            view.onCommandClickFallback = { [weak self, weak state] surfacePoint, scale in
+                guard let self, let state, self.terminalState === state else { return }
+                self.openWrappedContinuationLink(at: surfacePoint, scale: scale, in: state)
+            }
+            return view
+        }
+        state.onHoverLink = { [weak self, weak state] urlString in
+            guard let self, let state, self.terminalState === state else { return }
+            self.handleHoverLink(urlString)
+        }
+        state.onOpenURL = { [weak self, weak state] urlString, kind in
+            guard let self, let state, self.terminalState === state else { return false }
+            self.terminalView?.didOpenURLDuringClick = true
+            let resolved = self.resolveActivatedURL(urlString, kind: kind, in: state)
+            return Self.openExternalURL(resolved)
         }
         state.onClose = { [weak self, weak state] _ in
             Task { @MainActor [weak self, weak state] in
                 guard let self, let state, self.terminalState === state else { return }
                 self.isDisconnected = true
                 self.title = ""
+                self.clearHoveredLink()
             }
         }
-
         titleObservation = state.$title.sink { [weak self, weak state] next in
             Task { @MainActor [weak self, weak state] in
                 guard let self, let state, self.terminalState === state else { return }
@@ -84,10 +104,91 @@ final class SessionsTerminalController {
             }
         }
 
+        clearHoveredLink()
         terminalState = state
         hasStarted = true
         isDisconnected = false
         generation += 1
+    }
+
+    private func clearHoveredLink() {
+        hoverExpandTask?.cancel()
+        hoverExpandTask = nil
+        rawHoveredLink = nil
+        hoveredLink = nil
+        terminalView?.isHoveringLink = false
+    }
+
+    private func handleHoverLink(_ urlString: String?) {
+        let normalized = urlString.flatMap { $0.isEmpty ? nil : $0 }
+        guard normalized != rawHoveredLink else { return }
+
+        hoverExpandTask?.cancel()
+        hoverExpandTask = nil
+        rawHoveredLink = normalized
+
+        guard let normalized else {
+            hoveredLink = nil
+            terminalView?.isHoveringLink = false
+            return
+        }
+
+        hoveredLink = normalized
+        terminalView?.isHoveringLink = true
+
+        // Expand hard-wrapped plain-text URLs asynchronously so the preview pill shows the
+        // complete destination without stalling pointer movement.
+        guard normalized.hasPrefix("http://") || normalized.hasPrefix("https://") else { return }
+        hoverExpandTask = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                TmuxPaneCapture.captureActivePane()
+            }.value
+            guard !Task.isCancelled, let self, self.rawHoveredLink == normalized, let snapshot else { return }
+            let expanded = WrappedURLExpander.expand(fragment: normalized, in: snapshot)
+            if expanded != normalized {
+                self.hoveredLink = expanded
+            }
+        }
+    }
+
+    private func resolveActivatedURL(
+        _ urlString: String,
+        kind: TerminalOpenURLKind,
+        in state: TerminalViewState,
+    ) -> String {
+        // Explicit OSC 8 hyperlinks already carry the complete URI across wrapped lines.
+        guard kind != .osc8,
+              urlString.hasPrefix("http://") || urlString.hasPrefix("https://"),
+              let snapshot = TmuxPaneCapture.captureActivePane()
+        else { return urlString }
+
+        let clickedCell: (row: Int, column: Int)? = {
+            guard let click = terminalView?.lastCommandClickPoint,
+                  let cell = state.surface?.viewportCell(at: click.point, scale: click.scale)
+            else { return nil }
+            return (cell.row, cell.column)
+        }()
+        return WrappedURLExpander.expand(fragment: urlString, in: snapshot, preferredViewportCell: clickedCell)
+    }
+
+    private func openWrappedContinuationLink(
+        at surfacePoint: CGPoint,
+        scale: CGFloat,
+        in state: TerminalViewState,
+    ) {
+        guard let cell = state.surface?.viewportCell(at: surfacePoint, scale: scale),
+              let snapshot = TmuxPaneCapture.captureActivePane(),
+              let resolved = WrappedURLExpander.url(atViewportRow: cell.row, column: cell.column, in: snapshot)
+        else { return }
+        _ = Self.openExternalURL(resolved)
+    }
+
+    private static func openExternalURL(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https", "mailto"].contains(scheme)
+        else { return false }
+        return NSWorkspace.shared.open(url)
     }
 }
 
@@ -96,10 +197,16 @@ struct SessionsTerminalView: View {
     let terminal: SessionsTerminalController
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottomLeading) {
             if let state = terminal.terminalState, !terminal.isDisconnected {
                 TerminalSurfaceContainer(state: state)
                     .id(terminal.generation)
+                if let hoveredLink = terminal.hoveredLink {
+                    TerminalLinkPreviewPill(url: hoveredLink)
+                        .padding(10)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             } else {
                 ContentUnavailableView {
                     Label("Terminal detached", systemImage: "terminal")
@@ -123,6 +230,27 @@ private struct TerminalSurfaceContainer: View {
         TerminalSurfaceView(context: state)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(state.backgroundColor), ignoresSafeAreaEdges: .all)
+    }
+}
+
+private struct TerminalLinkPreviewPill: View {
+    let url: String
+
+    var body: some View {
+        Text(url)
+            .font(.system(.caption, design: .monospaced))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
+            .frame(maxWidth: 680, alignment: .leading)
     }
 }
 
