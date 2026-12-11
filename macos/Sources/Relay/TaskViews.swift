@@ -457,7 +457,7 @@ struct TaskDetailsPopover: View {
                         Divider()
                         TaskSessionLine(card: card, session: session)
                         if !card.isIdea && card.stage != "done" {
-                            TaskModelRow(id: card.id, session: session)
+                            TaskModelRow(card: card)
                         }
                     }
                     if !card.prs.isEmpty {
@@ -669,6 +669,7 @@ struct DoneRow: View {
                 .foregroundStyle(.secondary)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
+            TaskModelRow(card: card)
             if let ago = card.turn.reason {
                 Text(ago)
                     .font(.zoomed(.caption))

@@ -182,6 +182,8 @@ struct TaskPR: Decodable, Sendable, Hashable, Identifiable {
 
 struct TaskSession: Decodable, Sendable, Hashable {
     var title: String
+    var onTask: Bool?
+    var model: String?
     var state: Session.State
     var open: BoardAction
     /// The task's other sessions.

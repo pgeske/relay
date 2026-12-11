@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pane } from "../tmux.ts";
-import { parsePaneTitle, readPaneState } from "./sessions.ts";
+import { parsePaneTitle, readPaneState, recentSessionModel } from "./sessions.ts";
 
 test("parsePaneTitle reads omp's idle, asking, and working markers", () => {
   expect(parsePaneTitle("π > Cache rollout", "/tmp")).toEqual({ title: "Cache rollout", status: "idle" });
@@ -34,6 +34,17 @@ function sessionLog(entries: object[]): string {
   writeFileSync(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
   return file;
 }
+
+test("the row tracks assistant fallbacks, then a switch before the next reply", () => {
+  const file = sessionLog([
+    { type: "model_change", model: "acme/old" },
+    { type: "message", message: { role: "assistant", provider: "acme", model: "fallback" } },
+    { type: "title_change" },
+  ]);
+  expect(recentSessionModel(file)).toBe("acme/fallback");
+  writeFileSync(file, '{"type":"model_change","model":"acme/new"}\n', { flag: "a" });
+  expect(recentSessionModel(file)).toBe("acme/new");
+});
 
 const workingPane = { title: "π ⠋ Fix login", cwd: "/tmp" } as Pane;
 const toolCall = { type: "message", message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "bash" }] } };

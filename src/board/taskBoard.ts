@@ -96,6 +96,8 @@ export interface TaskInputs {
   sessions: TaskSession[];
   /** Every session a task links to, and every open one, by session file. */
   sessionInfo: Map<string, TaskSessionInfo>;
+  /** Only called for the primary session of a visible card. */
+  sessionModel?: (file: string) => string | null;
   prs: Map<string, TaskPr>;
   /** The PR board, for where each task's PRs are; null when GitHub couldn't be read yet. */
   board: Board | null;
@@ -147,6 +149,8 @@ export interface TaskPrView {
 
 export interface TaskSessionView {
   title: string;
+  onTask: boolean;
+  model: string | null;
   state: "open" | "working" | "closed";
   open: TaskActionView;
   /** The task's other sessions, besides this one. */
@@ -686,6 +690,8 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
     session: primary
       ? {
           title: sessionTitle(primary.title),
+          onTask: primary.onTask,
+          model: primary.onTask ? inputs.sessionModel?.(primary.sessionFile) ?? null : null,
           // A session working on another task isn't working on this one.
           state: primary.live ? (primary.live.status === "working" && primary.onTask ? "working" : "open") : "closed",
           open: openAction(primary),

@@ -30,94 +30,123 @@ struct TaskModelChange: Encodable, Sendable {
     var needsHandoff: Bool { fromModel != model }
 }
 
+extension TaskCard {
+    var hasModelSession: Bool { !isIdea && session != nil && session?.onTask != false }
+
+    func modelBadge(_ choices: ModelChoices?) -> String {
+        if hasModelSession, let current = session?.model {
+            return choices?.option(current)?.shortName ?? ModelChoices.fallbackSummary(model: current, level: nil) ?? current
+        }
+        if stage == "done" && model == nil { return "Unknown model" }
+        if hasModelSession && model == nil { return "Check model" }
+        return choices?.summary(model: model, level: thinkingLevel)
+            ?? ModelChoices.fallbackSummary(model: model, level: thinkingLevel) ?? "Default model"
+    }
+}
+
+/// One quiet control for launch settings and live sessions. The full session is read only on click.
 struct TaskModelRow: View {
-    let id: Int
-    let session: TaskSession
+    let card: TaskCard
+    @Environment(BoardModel.self) private var board
+    @State private var hovering = false
+    @State private var picking = false
+
+    var body: some View {
+        let label = card.modelBadge(board.modelChoices)
+        let busy = board.modelChanges[card.id] != nil || board.isEditingTask(card.id)
+        let shipped = card.stage == "done"
+        let space = Zoom.shared.spacingScale
+        Button { picking = true } label: {
+            HStack(spacing: 4 * space) {
+                if busy { ProgressView().controlSize(.mini) }
+                else { Image(systemName: "cpu") }
+                Text(label).lineLimit(1).truncationMode(.middle)
+                if !shipped {
+                    Image(systemName: "chevron.down").font(.zoomed(size: 8, weight: .semibold))
+                }
+            }
+            .font(.zoomed(.caption).weight(.medium))
+            .foregroundStyle(hovering || picking ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, 6 * space)
+            .padding(.vertical, 2 * space)
+            .background(hovering || picking ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.65)), in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .disabled(shipped || busy)
+        .onHover { hovering = $0 && !shipped && !busy }
+        .help(shipped ? label : card.hasModelSession ? "\(label) — switch model or thinking level" : "Choose the model this task starts on")
+        .accessibilityLabel("Model: \(label)")
+        .popover(isPresented: $picking, arrowEdge: .bottom) {
+            TaskModelPopover(card: card) { picking = false }
+                .relayTheme(.presented)
+        }
+    }
+}
+
+private struct TaskModelPopover: View {
+    let card: TaskCard
+    let close: () -> Void
     @Environment(BoardModel.self) private var board
     @State private var current: TaskModelState?
     @State private var failure: String?
-    @State private var picking = false
+    @State private var ready = false
     @State private var draft: String?
     @State private var level: String?
     @State private var pending: TaskModelChange?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let progress = board.modelChanges[id] {
+        Group {
+            if let failure {
                 HStack {
-                    ProgressView().controlSize(.small)
-                    Text(progress)
-                    Text("You can close this panel.").foregroundStyle(.secondary)
-                }
-            } else if let failure {
-                HStack {
-                    Text(failure).foregroundStyle(.secondary)
-                    retry
-                }
-            } else if let current, let choices = board.modelChoices {
-                HStack {
-                    Label("Model", systemImage: "cpu").foregroundStyle(.secondary)
-                    Button {
-                        draft = current.model
-                        level = current.thinkingLevel
-                        pending = nil
-                        picking = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(choices.sessionLabel(current.model, level: current.thinkingLevel)).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.zoomed(.caption))
-                        }
+                    Text(failure)
+                    Button("Retry") { Task { await load() } }
+                }.padding()
+            } else if ready, let choices = board.modelChoices {
+                if let pending {
+                    TaskModelConfirmation(change: pending, choices: choices, closed: current?.status == "closed", cancel: close) {
+                        close()
+                        Task { await board.switchModel(card.id, change: pending) }
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(current.unavailable != nil)
-                    .help("Change model or thinking level for this session")
-                    .popover(isPresented: $picking) {
-                        ModelPicker(choices: choices, model: $draft, level: $level, offersDefault: false) {
-                            picking = false
-                            if let option = choices.option(draft) {
-                                pending = current.change(to: option, level: level)
+                    .padding(12)
+                    .frame(width: 400 * Zoom.shared.scale)
+                } else {
+                    ModelPicker(choices: choices, model: $draft, level: $level, offersDefault: current == nil) {
+                        if let current {
+                            guard let option = choices.option(draft), let change = current.change(to: option, level: level) else {
+                                close()
+                                return
                             }
+                            pending = change
+                        } else {
+                            close()
+                            guard draft != card.model || level != card.thinkingLevel else { return }
+                            Task { [draft, level] in await board.updateTaskModel(card.id, model: draft, thinkingLevel: level) }
                         }
-                    }
-                }
-                if let reason = current.unavailable {
-                    HStack {
-                        Text(reason).foregroundStyle(.secondary)
-                        retry
-                    }
-                } else if let pending {
-                    TaskModelConfirmation(change: pending, choices: choices, closed: current.status == "closed") {
-                        self.pending = nil
-                    } apply: {
-                        self.pending = nil
-                        Task { await board.switchModel(id, change: pending) }
                     }
                 }
             } else {
-                ProgressView("Loading model…").controlSize(.small)
+                ProgressView("Loading models…").controlSize(.small).padding()
             }
         }
-        .task(id: session) { await load() }
-        .onChange(of: board.modelChanges[id]) { _, progress in
-            if progress == nil { Task { await load() } }
-        }
-    }
-
-    private var retry: some View {
-        Button("Refresh") { Task { await load() } }.buttonStyle(.link)
+        .task(id: card.hasModelSession) { await load() }
     }
 
     private func load() async {
-        guard board.modelChanges[id] == nil else { return }
+        ready = false
         pending = nil
         failure = nil
-        current = nil
         do {
-            let state = try await board.client.taskModel(id)
+            let state = card.hasModelSession ? try await board.client.taskModel(card.id) : nil
+            guard !Task.isCancelled else { return }
+            if let reason = state?.unavailable { failure = reason; return }
             if board.modelChoices == nil { await board.loadModelChoices() }
             guard !Task.isCancelled else { return }
-            if board.modelChoices?.models.isEmpty != false { failure = "No models available in omp." }
+            guard board.modelChoices?.models.isEmpty == false else { failure = "No models available in omp."; return }
             current = state
+            draft = state?.model ?? card.model
+            level = state == nil ? card.thinkingLevel : state?.thinkingLevel
+            ready = true
         } catch BoardError.server(_, let message) {
             failure = message
         } catch {
@@ -143,6 +172,9 @@ struct TaskModelConfirmation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if change.needsHandoff {
+                Text(choices.sessionLabel(change.fromModel, level: nil)).foregroundStyle(.secondary)
+            }
             Label(choices.sessionLabel(change.model, level: change.thinkingLevel), systemImage: "arrow.right")
                 .fontWeight(.medium)
             if let option = choices.option(change.model) {

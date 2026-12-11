@@ -425,7 +425,7 @@ struct TaskRowList<Rows: View>: View {
 /// A task row: status icon on the left, title and quiet brief status in the middle, and any direct
 /// action button on the right; info and "…" controls fade in on hover. Clicking the row jumps
 /// straight into its session (or shows details if it has no session yet).
-private struct OverviewRow: View {
+struct OverviewRow: View {
     let card: TaskCard
     /// Optional project path shown ahead of the status when viewing a flat filtered list.
     var context: String? = nil
@@ -458,35 +458,23 @@ private struct OverviewRow: View {
                     .font(.zoomed(.body).weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if hasSubtitle {
-                    HStack(alignment: .center, spacing: 0) {
-                        if hasSubtitleLead {
-                            subtitleText
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        if card.isIdea {
-                            if let modelLabel = ideaModelLabel {
-                                if hasSubtitleLead {
-                                    Text(" · ").foregroundStyle(.tertiary)
-                                }
-                                IdeaModelButton(card: card, label: modelLabel)
-                            }
-                            if card.approvePlan == true {
-                                Text((hasSubtitleLead || ideaModelLabel != nil) ? " · Approve plan" : "Approve plan")
-                                    .foregroundStyle(.tertiary)
-                                    .fixedSize()
-                            }
-                        }
-                        if let waitAge {
-                            Text(hasSubtitleLead ? " · \(waitAge)" : waitAge)
-                                .monospacedDigit()
-                                .fixedSize()
-                                .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.tertiary))
-                        }
+                HStack(spacing: 6 * space) {
+                    TaskModelRow(card: card)
+                        .layoutPriority(1)
+                    if hasSubtitleLead {
+                        subtitleText.lineLimit(1)
                     }
-                    .font(.zoomed(.subheadline))
+                    if card.isIdea && card.approvePlan == true {
+                        Text("Approve plan").foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    if let waitAge {
+                        Text(waitAge)
+                            .monospacedDigit()
+                            .fixedSize()
+                            .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.tertiary))
+                    }
                 }
+                .font(.zoomed(.subheadline))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -584,18 +572,6 @@ private struct OverviewRow: View {
         !(context?.isEmpty ?? true) || !primaryStatus.isEmpty
     }
 
-    private var hasSubtitle: Bool {
-        hasSubtitleLead || waitAge != nil || (card.isIdea && (ideaModelLabel != nil || card.approvePlan == true))
-    }
-
-    private var ideaModelLabel: String? {
-        guard card.isIdea else { return nil }
-        if let choices = model.modelChoices {
-            return choices.summary(model: card.model, level: card.thinkingLevel)
-        }
-        return ModelChoices.fallbackSummary(model: card.model, level: card.thinkingLevel)
-    }
-
     private var subtitleText: Text {
         let statusStyle: AnyShapeStyle = card.turn.needsYou
             ? AnyShapeStyle(Color.boardOrange)
@@ -612,87 +588,6 @@ private struct OverviewRow: View {
     private var waitAge: String? {
         guard card.turn.isWaiting, let since = card.turn.since, since != "just now" else { return nil }
         return since
-    }
-}
-
-/// Inline model badge on an Idea row: shows at a glance which model & thinking level the idea will
-/// launch with, and pops open `ModelPicker` on click so you can change it before starting.
-private struct IdeaModelButton: View {
-    let card: TaskCard
-    let label: String
-
-    @Environment(BoardModel.self) private var model
-    @State private var hovering = false
-    @State private var picking = false
-    @State private var draftModel: String?
-    @State private var draftLevel: String?
-
-    private var isCustom: Bool {
-        card.model != nil || card.thinkingLevel != nil
-    }
-
-    var body: some View {
-        let space = Zoom.shared.spacingScale
-        let saving = model.isEditingTask(card.id)
-        Button {
-            guard !saving else { return }
-            draftModel = card.model
-            draftLevel = card.thinkingLevel
-            picking = true
-            Task { await model.loadModelChoices() }
-        } label: {
-            HStack(spacing: 3 * space) {
-                if saving {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "cpu")
-                        .font(.zoomed(size: 10, weight: .medium))
-                }
-                Text(label)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.zoomed(size: 8, weight: .semibold))
-                    .opacity(hovering || picking ? 0.85 : 0.45)
-            }
-            .foregroundStyle(isCustom ? AnyShapeStyle(.tint) : hovering || picking ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 5 * space)
-            .padding(.vertical, 1 * space)
-            .background(
-                hovering || picking
-                    ? (isCustom ? AnyShapeStyle(.tint.opacity(0.16)) : AnyShapeStyle(ThemeStore.shared.current.hoverFill))
-                    : (isCustom ? AnyShapeStyle(.tint.opacity(0.10)) : AnyShapeStyle(.clear)),
-                in: .capsule
-            )
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .onHover { hovering = $0 }
-        .pointerStyle(.link)
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(isCustom ? "Starts with \(label) — click to change model" : "Starts with omp's default (\(label)) — click to change model")
-        .popover(isPresented: $picking, arrowEdge: .bottom) {
-            if let choices = model.modelChoices {
-                ModelPicker(choices: choices, model: $draftModel, level: $draftLevel, offersDefault: true) {
-                    picking = false
-                }
-                .relayTheme(.presented)
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading models…").foregroundStyle(.secondary)
-                }
-                .padding(14)
-                .relayTheme(.presented)
-            }
-        }
-        .onChange(of: picking) { _, isOpen in
-            guard !isOpen else { return }
-            guard draftModel != card.model || draftLevel != card.thinkingLevel else { return }
-            let nextModel = draftModel
-            let nextLevel = draftLevel
-            Task { await model.updateTaskModel(card.id, model: nextModel, thinkingLevel: nextLevel) }
-        }
     }
 }
 

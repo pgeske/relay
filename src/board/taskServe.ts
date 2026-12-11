@@ -492,7 +492,7 @@ async function modelSession(id: number) {
   return { file: primary.sessionFile, pane, status: pane ? parsePaneTitle(pane.title, pane.cwd).status : "closed" };
 }
 
-/** Only scan the conversation when details open, not for every card on every board refresh. */
+/** Read full model and effort state on demand when the picker opens. */
 export async function taskModel(id: number) {
   const { file, status } = await modelSession(id);
   const { model, thinkingLevel } = await scanSessionFile(file);
