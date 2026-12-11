@@ -4,8 +4,8 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import { fetchBoardView, startBoardEvents } from "../board/liveBoard.ts";
-import { isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
-import { createTaskFromBoard, editTaskFromBoard, parseNewTask, parseTaskEdit, readJsonBody, runTaskAction, type NewTaskRequest, type TaskEditRequest } from "../board/taskServe.ts";
+import { ActionError, isLocalRequest, readActionBody, runBoardAction, type BoardActionResult } from "../board/serve.ts";
+import { createTaskFromBoard, editTaskFromBoard, parseNewTask, parseTaskEdit, readJsonBody, runTaskAction, switchTaskModel, taskModel, type NewTaskRequest, type TaskEditRequest } from "../board/taskServe.ts";
 import { startAutoPrMonitor } from "../board/autoPr.ts";
 import { startWatcher } from "../board/watcher.ts";
 import { startWorkstreams } from "../board/workstreams.ts";
@@ -367,6 +367,13 @@ async function routeBoard(req: IncomingMessage, res: ServerResponse, url: URL, r
 }
 
 async function routeTasks(req: IncomingMessage, res: ServerResponse, rest: string[]): Promise<void> {
+  if (rest.length === 2 && /^\d+$/.test(rest[0]) && rest[1] === "model") {
+    const id = Number(rest[0]);
+    if (req.method === "GET") return sendJson(res, 200, await taskModel(id));
+    if (req.method !== "POST") throw new HttpError(405, "method not allowed");
+    await switchTaskModel(id, await readJson(req));
+    return sendJson(res, 200, { ok: true });
+  }
   const isCreate = rest.length === 0;
   if (!isCreate && (rest.length !== 2 || rest[0] !== "actions")) {
     sendJson(res, 404, { error: "not found" });
@@ -553,7 +560,7 @@ export function handleRequest(req: IncomingMessage, res: ServerResponse): void {
       res.end();
       return;
     }
-    if (error instanceof HttpError) {
+    if (error instanceof HttpError || error instanceof ActionError) {
       sendJson(res, error.status, { error: error.message });
       return;
     }

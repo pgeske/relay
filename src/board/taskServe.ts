@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { homedir } from "node:os";
-import { THINKING_LEVELS, listModels, type ModelOption } from "../server/modelState.ts";
+import { THINKING_LEVELS, listModels, scanSessionFile, type ModelOption } from "../server/modelState.ts";
 import { parsePaneTitle, type SessionStatus } from "../server/sessions.ts";
 import { parseUploadedImages, saveUploadedImages, type UploadedImage } from "../server/uploads.ts";
 import { killWindow, pasteText, type Pane } from "../tmux.ts";
@@ -15,11 +15,13 @@ import { ActionError, modelArgs, openAgentTab, promptSession, showSession, type 
 import { openBoardStore } from "./store.ts";
 import { SESSION_ACTIONS, TASK_ACTIONS, primarySession, sessionsByTask, type SessionAction, type TaskAction, type TaskSessionLink } from "./taskBoard.ts";
 import { readSessionInfo } from "./taskCommand.ts";
+import { changeSessionModel } from "./modelSwitch.ts";
 import {
   approvePlan,
   bumpTask,
   changeDependency,
   createTask,
+  currentTask,
   deleteTask,
   dismissSession,
   followsSession,
@@ -479,6 +481,49 @@ export async function createTaskFromBoard(request: NewTaskRequest): Promise<Boar
     const why = error instanceof Error ? error.message : String(error);
     return { status: error instanceof ActionError ? error.status : 500, message: `Saved ${taskRef(task.id)}, but couldn't start it: ${why}`, task: task.id };
   }
+}
+
+/** Resolve the same session as Open, never a past session that now belongs to another task. */
+async function modelSession(id: number) {
+  const live = await liveSessions();
+  const primary = primarySession(sessionsOfTask(id, live));
+  if (!primary?.onTask) throw new ActionError(409, "No current session on this task.");
+  const pane = live.get(primary.sessionFile);
+  return { file: primary.sessionFile, pane, status: pane ? parsePaneTitle(pane.title, pane.cwd).status : "closed" };
+}
+
+/** Only scan the conversation when details open, not for every card on every board refresh. */
+export async function taskModel(id: number) {
+  const { file, status } = await modelSession(id);
+  const { model, thinkingLevel } = await scanSessionFile(file);
+  if (!model) throw new ActionError(409, "Waiting for omp to record the model. Try again after the first message.");
+  return { session: file, status, model, thinkingLevel };
+}
+
+export async function switchTaskModel(id: number, body: Record<string, unknown>): Promise<void> {
+  const option = (await listModels()).find((row) => row.selector === body.model);
+  if (!option) throw new ActionError(400, "Choose a model available in omp.");
+  const level = body.thinkingLevel ?? null;
+  if (level !== null && (typeof level !== "string" || !option.thinkingLevels.includes(level))) {
+    throw new ActionError(400, "That model doesn't support this thinking level.");
+  }
+  const { file, pane } = await modelSession(id);
+  if (body.session !== file || typeof body.fromModel !== "string") throw new ActionError(409, "The task's session changed. Reopen details.");
+  const db = openBoardStore();
+  try {
+    const checkTask = () => {
+      const task = getTask(db, id);
+      if (!task || task.stage === "done" || currentTask(db, file) !== id) throw new ActionError(409, "This session is no longer on an open task.");
+    };
+    checkTask();
+    const choice = { model: option.selector, thinkingLevel: level };
+    await changeSessionModel(file, pane?.paneId, body.fromModel, choice, checkTask);
+    checkTask();
+    updateTask(db, id, { ...choice, at: new Date().toISOString() });
+  } finally {
+    db.close();
+  }
+  notifyBoardChanged();
 }
 
 /** Fields to update on an existing task from the board (idea ticket editor or inline model picker). */

@@ -304,12 +304,12 @@ export class ActionError extends Error {
 }
 
 /** Sessions currently being prompted by either a board click or proactive automation. */
-const reservedSessions = new Set<string>();
+const reservedSessions = new Map<string, "prompt" | "switch">();
 
 /** Reserves `sessionFile` for exclusive prompt delivery; returns false if another prompt is already in flight. */
-export function tryReserveSession(sessionFile: string): boolean {
+export function tryReserveSession(sessionFile: string, purpose: "prompt" | "switch" = "prompt"): boolean {
   if (reservedSessions.has(sessionFile)) return false;
-  reservedSessions.add(sessionFile);
+  reservedSessions.set(sessionFile, purpose);
   return true;
 }
 
@@ -324,6 +324,7 @@ export function releaseSession(sessionFile: string): void {
  * the paste would land in its question. Returns whether it reopened.
  */
 export async function promptSession(sessionFile: string, live: { paneId: string; status: string } | null, name: string, prompt: string): Promise<boolean> {
+  if (reservedSessions.get(sessionFile) === "switch") throw new ActionError(409, "Changing models. Try again after the handoff.");
   if (live?.status === "working") throw new ActionError(409, `"${name}" is busy. Try again once it's idle.`);
   if (live?.status === "asking") throw new ActionError(409, `"${name}" is waiting on your answer to its question. Answer it first.`);
   let paneId = live?.paneId;

@@ -52,6 +52,8 @@ final class BoardModel {
     var editingIdea: TaskCard?
     var renamingTask: TaskCard?
     private(set) var modelChoices: ModelChoices?
+    /// Handoffs outlive the details popover, including when a live board update moves the card.
+    private(set) var modelChanges: [Int: String] = [:]
     /// Controls on their way to the server, as "<target> <action>".
     private var sending: Set<String> = []
     /// Requests the server took on that its board doesn't show yet, by PR card ref.
@@ -86,7 +88,7 @@ final class BoardModel {
         (board?.tasks?.columns ?? []).map { column in
             var column = column
             column.cards = column.cards.filter { !removed.contains(ActionTarget.task($0.id).key) }.map { card in
-                guard let running = startedTasks[card.id] else { return card }
+                guard let running = modelChanges[card.id] ?? startedTasks[card.id] else { return card }
                 var card = card
                 card.running = running
                 card.steps = []
@@ -232,6 +234,20 @@ final class BoardModel {
             return sheetFailure(result.message, sheetOpen: editingIdea?.id == edit.task)
         } catch {
             return sheetFailure(errorMessage(for: error), sheetOpen: editingIdea?.id == edit.task)
+        }
+    }
+
+    func switchModel(_ id: Int, change: TaskModelChange) async {
+        guard modelChanges[id] == nil else { return }
+        actionError = nil
+        modelChanges[id] = change.needsHandoff ? "Handing off…" : "Updating thinking…"
+        defer { modelChanges[id] = nil }
+        do {
+            let result = try await client.switchModel(id, change: change)
+            if !result.ok { actionError = ActionErrorNotice(message: result.message) }
+            if !isLive { schedulePoll(after: .milliseconds(300)) }
+        } catch {
+            actionError = ActionErrorNotice(message: errorMessage(for: error))
         }
     }
 
