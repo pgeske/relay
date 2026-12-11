@@ -458,9 +458,7 @@ struct OverviewRow: View {
                     .font(.zoomed(.body).weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                HStack(spacing: 6 * space) {
-                    TaskModelRow(card: card)
-                        .layoutPriority(1)
+                HStack(alignment: .firstTextBaseline, spacing: 5 * space) {
                     if hasSubtitleLead {
                         subtitleText.lineLimit(1)
                     }
@@ -473,6 +471,10 @@ struct OverviewRow: View {
                             .fixedSize()
                             .foregroundStyle(card.turn.needsBump ? AnyShapeStyle(Color.boardAmber) : AnyShapeStyle(.tertiary))
                     }
+                    if hasSubtitleLead || waitAge != nil || (card.isIdea && card.approvePlan == true) {
+                        Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                    TaskModelRow(card: card)
                 }
                 .font(.zoomed(.subheadline))
             }
