@@ -110,6 +110,7 @@ Every tab runs an omp agent, and the tab bar shows each one's state. The first r
 
 | Keys | Action |
 |---|---|
+| Cmd+click or Cmd+Shift+click | Open a link in the Mac app, including in scrollback. If a link loses its address, Relay checks the conversation for one exact, unambiguous web link. |
 | Ctrl+N | New agent tab in the current folder |
 | Ctrl+K | Pick a tab from a list, with each agent's status |
 | Ctrl+Shift+K | Close all idle agent tabs, leaving running ones open |
