@@ -111,7 +111,7 @@ function isConfirmedIdleOmpPane(pane: Pane | undefined): boolean {
  */
 export function sessionCanAutoPr(task: Task | null): boolean {
   if (!task) return true;
-  if (!followsSession(task)) return false;
+  if (task.review || !followsSession(task)) return false;
   // Respect an explicit `relay task update --blocked-on me` from the agent itself.
   if (task.blockedOn === "me" && task.autoReportedAt === null) return false;
   return true;

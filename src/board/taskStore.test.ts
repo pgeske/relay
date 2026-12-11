@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { reviewStep } from "./prReview.ts";
 import { openBoardStore } from "./store.ts";
 import {
   approvePlan,
@@ -28,6 +29,44 @@ import {
 } from "./taskStore.ts";
 
 const base: NewTask = { title: "Roll out the cache", details: null, stage: "research", status: null, approvePlan: true, cwd: null, at: "2026-11-04T10:00:00Z" };
+
+const pr = "https://github.com/acme/widgets/pull/3";
+const head = "a".repeat(40);
+
+for (const userFirst of [true, false]) {
+  test(`a review requires both decisions (${userFirst ? "user" : "reviewer"} first) on the same revision`, () => {
+    const db = openBoardStore(":memory:");
+    const { id } = createTask(db, { ...base, reviewLink: pr });
+    expect(updateTask(db, id, { approvePlan: false, at: base.at }).approvePlan).toBeTrue();
+    expect(() => reviewStep(db, id, pr + "4", head, { intent: "Other" })).toThrow("requested PR");
+    reviewStep(db, id, pr, head, { intent: "A faster lookup" });
+    const revision = getTask(db, id)!.planAt!;
+    if (userFirst) expect(approvePlan(db, id, revision, base.at)).toBeTrue();
+    else expect(reviewStep(db, id, pr, head, "passed")).toStartWith("WAIT");
+    expect(reviewStep(db, id, pr, head, "check")).toStartWith("WAIT");
+    if (userFirst) reviewStep(db, id, pr, head, "passed");
+    else expect(approvePlan(db, id, revision, base.at)).toBeTrue();
+    expect(reviewStep(db, id, pr, head, "check")).toStartWith("APPROVE:");
+    const next = "b".repeat(40);
+    reviewStep(db, id, pr, next, { intent: "Changed" });
+    expect(approvePlan(db, id, revision, base.at)).toBeFalse();
+    expect(() => reviewStep(db, id, pr, head, "passed")).toThrow("stale");
+    expect(reviewStep(db, id, pr, next, "passed")).toStartWith("WAIT");
+    db.close();
+  });
+}
+
+test("blockers override intent and cannot be turned into a stamp", () => {
+  const db = openBoardStore(":memory:");
+  const { id } = createTask(db, { ...base, reviewLink: "https://acme.slack.com/archives/C123/p1234567890123456" });
+  reviewStep(db, id, pr, head, { intent: "Change" });
+  const revision = getTask(db, id)!.planAt!;
+  approvePlan(db, id, revision, base.at);
+  expect(reviewStep(db, id, pr, head, "blockers")).toStartWith("FEEDBACK ONLY:");
+  expect(() => reviewStep(db, id, pr, head, "passed")).toThrow("already recorded");
+  expect(getTask(db, id)!.approvePlan).toBeFalse();
+  db.close();
+});
 
 test("a report without a blocker clears the block, and a block that goes on keeps when it started", () => {
   const db = openBoardStore(":memory:");

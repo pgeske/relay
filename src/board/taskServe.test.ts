@@ -33,6 +33,17 @@ function sampleTask(overrides: Partial<Task> = {}): Task {
 }
 
 describe("parseNewTask", () => {
+  test("a review needs a PR or Slack message, but no additional details", () => {
+    const link = "https://acme.slack.com/archives/C123/p1234567890123456?thread_ts=123.45";
+    expect(parseNewTask({ reviewLink: link, approvePlan: false })).toMatchObject({ reviewLink: link, approvePlan: true, details: "" });
+    const pr = "https://github.com/acme/widgets/pull/123/files#diff-abc";
+    expect(parseNewTask({ reviewLink: pr, details: "  Focus on latency  " })).toMatchObject({ reviewLink: pr, details: "Focus on latency" });
+    for (const reviewLink of ["", "https://example.org/pull/12", "https://github.com/acme/widgets/issues/1", "https://acme.slack.com/archives/C123"]) {
+      expect(() => parseNewTask({ reviewLink, details: "Review" })).toThrow("link");
+    }
+    expect(() => parseNewTask({ details: "" })).toThrow("details");
+  });
+
   test("defaults approvePlan to false and honors explicit true or false", () => {
     expect(parseNewTask({ details: "Fix login timeout" }).approvePlan).toBe(false);
     expect(parseNewTask({ details: "Fix login timeout", approvePlan: true }).approvePlan).toBe(true);

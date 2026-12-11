@@ -54,6 +54,20 @@ function boardOf(tasks: Task[], sessions: { taskId: number; info: TaskSessionInf
 }
 
 describe("whose move a task waits on", () => {
+  test("intent can be approved during review; a clean verdict still waits and blockers don't ask", () => {
+    const link = "https://github.com/acme/widgets/pull/3";
+    const target = { pr: link, head: "a".repeat(40) };
+    const pending = task({ review: { link, target }, plan: "Reduces latency", planAt: minutesAgo(2) });
+    const card = boardOf([pending], [{ taskId: 1, info: session("working") }]).columns.flatMap((c) => c.cards)[0];
+    expect(card.turn.id).toBe("you");
+    expect(card.steps[0]).toMatchObject({ label: "Approve Intent", planRevision: pending.planAt });
+    expect(placeTask({ ...pending, planApprovedAt: minutesAgo(1) }, [session("working")], [], now).turn).toBe("agent");
+    const clean = { ...pending, review: { link, target: { ...target, verdict: "passed" as const } } };
+    expect(placeTask(clean, [session("idle")], [], now).reason).toContain("Review passed");
+    const feedback = task({ ...pending, approvePlan: false, finishedAt: minutesAgo(1), review: { link, target: { ...target, verdict: "blockers" } } });
+    expect(boardOf([feedback]).columns.flatMap((c) => c.cards)[0].steps[0].action).toBe("ship");
+  });
+
   test("a working agent needs nothing from you, even with a block it hasn't cleared yet", () => {
     expect(placeTask(task({ blockedOn: "me", blockedAt: minutesAgo(30) }), [session("working")], [], now).turn).toBe("agent");
   });

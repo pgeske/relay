@@ -471,7 +471,7 @@ struct TaskDetailsPopover: View {
                                 .padding(.top, 4)
                         } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text("Plan").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
+                                Text(card.reviewLink == nil ? "Plan" : "PR Intent").font(.zoomed(.callout).weight(.semibold)).foregroundStyle(.secondary)
                                 Text(plan.awaiting ? "Waiting for approval" : plan.approved ? "Approved" : "Written")
                                     .font(.zoomed(.caption).weight(.medium))
                                     .foregroundStyle(plan.awaiting ? AnyShapeStyle(Color.boardOrange) : plan.approved ? AnyShapeStyle(Color.boardGreen) : AnyShapeStyle(.secondary))
@@ -557,7 +557,7 @@ struct TaskDetailsPopover: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(isCustomModel ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.6)), in: .capsule)
-            Label(approvePlan ? "Approve plan first" : "Skips plan approval", systemImage: approvePlan ? "checkmark.circle.fill" : "bolt.fill")
+            Label(card.reviewLink != nil ? "Approve PR intent" : approvePlan ? "Approve plan first" : "Skips plan approval", systemImage: approvePlan ? "checkmark.circle.fill" : "bolt.fill")
                 .font(.zoomed(.caption).weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
@@ -700,6 +700,13 @@ struct NewTaskSheet: View {
     @State private var details = ""
     @State private var screenshots: [Screenshot] = []
     @State private var approvePlan = false
+    @State private var reviewing = false
+    @State private var link = ""
+    @FocusState private var linkFocused: Bool
+
+    private var reviewLink: String? {
+        reviewing ? link.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    }
     /// The model and thinking level its sessions start on; nil keeps omp's default. They start on
     /// the last ones picked for a new task, kept in `lastModel`/`lastLevel` ("" for omp's default).
     @State private var chosenModel: String?
@@ -727,14 +734,36 @@ struct NewTaskSheet: View {
                         .textCase(.uppercase)
                         .kerning(0.6)
                     Spacer()
+                    Picker("Task type", selection: $reviewing) {
+                        Text("General").tag(false)
+                        Text("PR Review").tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .disabled(isSubmitting)
+                    .onChange(of: reviewing) {
+                        submitError = nil
+                        linkFocused = reviewing
+                        if !reviewing { editorFocusTrigger += 1 }
+                    }
+                    Spacer()
                     closeButton
                 }
                 // No title to write: relay names the task from what you say here.
                 VStack(alignment: .leading, spacing: 14) {
+                    if reviewing {
+                        TextField("GitHub pull request or Slack message link", text: $link)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($linkFocused)
+                            .disabled(isSubmitting)
+                            .onSubmit { submit(start: true) }
+                    }
                     DetailsEditor(
                         text: $details,
                         placeholder: dictation.isRecording
                             ? "Listening… click Stop to insert text, or Start (⌘↩) to transcribe and start."
+                            : reviewing ? "Optional context: what should the reviewer look for?"
                             : "What do you want done? Add context, links, what done looks like. Paste or drop screenshots here too.",
                         focusOnAppear: true,
                         focusTrigger: editorFocusTrigger,
@@ -812,13 +841,18 @@ struct NewTaskSheet: View {
     /// the buttons when a long model name (or a smaller zoom) leaves too little room.
     private var options: some View {
         FlowLayout(spacing: 8) {
-            Toggle(isOn: $approvePlan) {
-                Label("Approve plan first", systemImage: approvePlan ? "checkmark.circle.fill" : "circle")
-                    .lineLimit(1)
+            if reviewing {
+                Label("Only approves after your intent check and a clean review.", systemImage: "checkmark.shield")
+                    .font(.zoomed(.callout)).foregroundStyle(.secondary)
+            } else {
+                Toggle(isOn: $approvePlan) {
+                    Label("Approve plan first", systemImage: approvePlan ? "checkmark.circle.fill" : "circle")
+                        .lineLimit(1)
+                }
+                .toggleStyle(ChipToggleStyle())
+                .fixedSize()
+                .help("Review the agent's plan on the board before it starts the work")
             }
-            .toggleStyle(ChipToggleStyle())
-            .fixedSize()
-            .help("Review the agent's plan on the board before it starts the work")
             modelChip
         }
         .controlSize(.large)
@@ -943,6 +977,7 @@ struct NewTaskSheet: View {
 
     private var canSubmit: Bool {
         guard !isSubmitting, !dictation.isTranscribing else { return false }
+        if let reviewLink { return !reviewLink.isEmpty }
         return dictation.isRecording || !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -963,7 +998,7 @@ struct NewTaskSheet: View {
             dictation.stop(then: start ? .startTask : .saveIdea) { transcript, action in
                 let merged = VoiceDictationController.merge(transcript: transcript, into: details)
                 details = merged
-                if merged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !reviewing && merged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     dictation.error = .noSpeechDetected
                     editorFocusTrigger += 1
                     return
@@ -980,7 +1015,7 @@ struct NewTaskSheet: View {
         submitting = start ? .start : .saveIdea
         submitCount += 1
         let images = screenshots.map { NewTask.Image(base64: $0.data.base64EncodedString(), mimeType: $0.mimeType) }
-        let task = NewTask(details: details, images: images, approvePlan: approvePlan, start: start, model: chosenModel, thinkingLevel: chosenLevel)
+        let task = NewTask(details: details, reviewLink: reviewLink, images: images, approvePlan: reviewing || approvePlan, start: start, model: chosenModel, thinkingLevel: chosenLevel)
         Task {
             switch await model.create(task) {
             case .succeeded:
@@ -1181,13 +1216,17 @@ struct EditIdeaSheet: View {
 
     private var options: some View {
         FlowLayout(spacing: 8) {
-            Toggle(isOn: $approvePlan) {
-                Label("Approve plan first", systemImage: approvePlan ? "checkmark.circle.fill" : "circle")
-                    .lineLimit(1)
+            if let link = card.reviewLink {
+                Label(link, systemImage: "link").lineLimit(1).truncationMode(.middle).help(link)
+            } else {
+                Toggle(isOn: $approvePlan) {
+                    Label("Approve plan first", systemImage: approvePlan ? "checkmark.circle.fill" : "circle")
+                        .lineLimit(1)
+                }
+                .toggleStyle(ChipToggleStyle())
+                .fixedSize()
+                .help("Review the agent's plan on the board before it starts the work")
             }
-            .toggleStyle(ChipToggleStyle())
-            .fixedSize()
-            .help("Review the agent's plan on the board before it starts the work")
             if let choices = model.modelChoices {
                 ModelChip(
                     choices: choices,
