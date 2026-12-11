@@ -27,7 +27,7 @@ relay task new "Roll out the new cache to staging" --status "Reading the rollout
 
 - Start with one short sentence: what changes for them or what you found. Put a decision or risk up front. No title or recap of the task.
 - Leave a blank line. Use short Markdown bullets with a relevant emoji and **bold label**. One idea each, most important first. Prefer a concrete example or number over jargon.
-- For **Review Intent**, explain before → after, then 💡 **Why now**, ⚙️ **How it works** and ⚖️ **Tradeoff**. This is the proposal, not the independent verdict.
+- For **Review Intent**, assume no project knowledge. Read the first sentence alone: does it say who benefits, what changes and why that matters without naming a setting or using jargon? For internal work, explain what gets easier or safer without inventing a customer benefit. Use one example: 💡 **Why** (today's problem), ⚙️ **How** (what happens differently, step by step), ⚖️ **Tradeoff** (who could be affected and how). Put a serious risk in the first bullet. Explain necessary terms and flag unknowns. Describe the proposal, not the independent verdict.
 - Aim for one screen (2–5 bullets). Keep all findings, caveats and checks that matter. Skip filler and empty sections. This format is for board notes, not replies you draft for someone else.
 
 **2. Plans.** Unless the task skips plan approval, record your plan and then stop until the user approves it on the board (they press **Approve Plan**, which tells you to go ahead):
