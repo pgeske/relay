@@ -235,8 +235,8 @@ enum TmuxPaneCapture {
         struct Link: Decodable { let line: String; let url: String }
         let process = Process()
         let binary = RelayTerminalCommand.resolveRelayBinary(from: ProcessInfo.processInfo.environment)
-        process.executableURL = URL(fileURLWithPath: binary)
-        process.arguments = ["terminal-link", paneID, String(row), String(column)]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [binary, "terminal-link", paneID, String(row), String(column)]
         guard let text = output(of: process, timeout: 2),
               let link = try? JSONDecoder().decode(Link.self, from: Data(text.utf8)),
               link.line == expectedLine else { return nil }

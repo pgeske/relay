@@ -2,16 +2,27 @@ import { readConversationText, type ConversationTurn } from "./server/messages.t
 import { resolveSessionFile } from "./server/sessionFile.ts";
 import { captureStyledRow, listOmpPanes } from "./tmux.ts";
 
-/** tmux capture-pane -e emits separate underline, colour and reset sequences. Count cells,
- * not code points: a wide icon before the link takes two terminal columns. */
+/** tmux can combine underline with bold or italic. Ignore colour sequences: an RGB
+ * component of 4 is not an underline. Count terminal cells to account for wide icons. */
 export function underlinedLabel(line: string, column: number): string | null {
-  for (const match of line.matchAll(/\x1b\[4m(.*?)(?:\x1b\[(?:0|24)?m|$)/g)) {
-    const start = Bun.stringWidth(line.slice(0, match.index));
-    if (column < start) return null;
-    const label = Bun.stripANSI(match[1]);
-    if (column < start + Bun.stringWidth(label)) return label;
+  let from: number | undefined;
+  for (const match of line.matchAll(/\x1b\[([\d;:]*)m/g)) {
+    if (/^(38|48|58)[;:]/.test(match[1])) continue;
+    for (const code of match[1].split(";")) {
+      if (code === "4") from ??= match.index + match[0].length;
+      if (from === undefined || (code !== "" && code !== "0" && code !== "24")) continue;
+      const label = labelAt(line, column, from, match.index);
+      if (label) return label;
+      from = undefined;
+    }
   }
-  return null;
+  return from === undefined ? null : labelAt(line, column, from, line.length);
+}
+
+function labelAt(line: string, column: number, from: number, to: number): string | null {
+  const start = Bun.stringWidth(line.slice(0, from));
+  const label = Bun.stripANSI(line.slice(from, to));
+  return column >= start && column < start + Bun.stringWidth(label) ? label : null;
 }
 
 /** A reused label like “here” must not silently open some other message's destination. */
@@ -42,5 +53,6 @@ export async function resolveTerminalLink([paneId, y, x]: string[]) {
   const file = await resolveSessionFile(pane);
   if (!file) return null;
   const url = uniqueLink(label, await readConversationText(file));
-  return url ? { line: Bun.stripANSI(styled), url } : null;
+  // Unlike plain capture-pane, -e preserves padding on rows with a background colour.
+  return url ? { line: Bun.stripANSI(styled).trimEnd(), url } : null;
 }

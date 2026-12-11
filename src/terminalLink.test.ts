@@ -11,6 +11,14 @@ test("a wide prefix and colour escapes don't shift either edge of a stale link",
   expect(underlinedLabel("Read more", 0)).toBeNull();
 });
 
+test("combined attributes start underlines but RGB components do not", () => {
+  const row = "\x1b[38;2;4;0;4mplain \x1b[1;4mBold\x1b[0;3;4mItalic\x1b[0m  ";
+  expect(underlinedLabel(row, 2)).toBeNull();
+  expect(underlinedLabel(row, 6)).toBe("Bold");
+  expect(underlinedLabel(row, 10)).toBe("Italic");
+  expect(underlinedLabel(row, 16)).toBeNull();
+});
+
 test("resolve a complete Markdown label without treating code as a link", () => {
   const url = "https://example.org/reports/a(b)?one=1&two=2";
   const text = `See [Report — results](${url}). \`[Report — results](https://other.example)\``;
