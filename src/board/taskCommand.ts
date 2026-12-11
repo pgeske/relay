@@ -7,6 +7,7 @@ import { currentSessionFile, flagValue, liveSessions, loadBoard, parsePrRef, rea
 import { loadBoardConfig } from "./config.ts";
 import type { Board } from "./lanes.ts";
 import { readSessionHeader } from "./owners.ts";
+import { reviewStep } from "./prReview.ts";
 import { openBoardStore } from "./store.ts";
 import { STAGE_LABELS, taskBoardView, taskChips, type TaskBoardView, type TaskChipView, type TaskSessionInfo, type TurnView } from "./taskBoard.ts";
 import {
@@ -62,6 +63,8 @@ Usage:
                                       tasks, CI, a rollout). --bumped restarts the 24h wait
                                       timer. A status/stage update without --blocked-on clears
                                       it; --pr makes a PR part of it
+  relay task review [<task>] --pr <url> --head <sha> (--summary - | --passed | --blockers | --check)
+                                      Record PR intent, report the reviewer verdict or check both decisions
   relay task plan [<task>] --summary <text|->
                                       Record the plan; unless the task skips plan approval,
                                       it waits for you to approve it on the board
@@ -398,6 +401,23 @@ export async function taskCommand(args: string[]): Promise<void> {
       return update(rest);
     case "plan":
       return plan(rest);
+    case "review": {
+      const modes = rest.filter((arg) => ["--summary", "--passed", "--blockers", "--check"].includes(arg));
+      const pr = flagValue(rest, "--pr");
+      const head = flagValue(rest, "--head");
+      if (!pr || !head || modes.length !== 1) throw new Error("give --pr, --head and one of --summary -, --passed, --blockers or --check");
+      const intent = await readSummary(flagValue(rest, "--summary"));
+      if (modes[0] === "--summary" && !intent) throw new Error("give a nonempty intent brief");
+      const step = intent ? { intent } : modes[0] === "--passed" ? "passed" : modes[0] === "--blockers" ? "blockers" : "check";
+      const db = openBoardStore();
+      try {
+        const task = await resolveTask(db, leadingRef(rest));
+        console.log(reviewStep(db, task.id, pr, head, step));
+      } finally {
+        db.close();
+      }
+      return;
+    }
     case "done":
       return done(rest);
     case "show":

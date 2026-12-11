@@ -10,6 +10,7 @@ import { notifyBoardChanged } from "./boardEvents.ts";
 import { liveSessions } from "./command.ts";
 import { loadBoardConfig } from "./config.ts";
 import { readSessionHeader } from "./owners.ts";
+import { isReviewLink, resumeReviewPrompt, reviewPrompt } from "./prReview.ts";
 import { ActionError, modelArgs, openAgentTab, promptSession, showSession, type BoardActionResult } from "./serve.ts";
 import { openBoardStore } from "./store.ts";
 import { SESSION_ACTIONS, TASK_ACTIONS, primarySession, sessionsByTask, type SessionAction, type TaskAction, type TaskSessionLink } from "./taskBoard.ts";
@@ -62,6 +63,7 @@ function prReviewAsk(): string {
 }
 
 export function startPrompt(task: Task): string {
+  if (task.review) return `${reviewPrompt(task)}\nFollow the relay skill for reporting: ${WAIT_ASK} ${FINISH_ASK}`;
   const plan = task.approvePlan
     ? "When you have a plan, record it with `relay task plan --summary -` (the plan on stdin, through a heredoc) and stop there: I approve it on the board before you carry it out."
     : "It skips plan approval: once you know what to do, go ahead and do it.";
@@ -89,6 +91,7 @@ function approvePrompt(task: Task): string {
  * changed outside it (a draft you sent, CI finishing), so the agent checks the world for itself.
  */
 function refreshPrompt(task: Task): string {
+  if (task.review) return `${resumeReviewPrompt(task)}\n${WAIT_ASK} ${FINISH_ASK}`;
   return (
     `I pressed Refresh on ${taskRef(task.id)} in Relay: its card may be out of date. Things may have changed outside this session since you last reported: ` +
     `I may have sent a Slack message you drafted or done something else you asked of me, and CI, reviewers, or other teams may have moved. ` +
@@ -339,6 +342,31 @@ async function executeTaskAction(action: string, target: TaskActionTarget): Prom
     if (!task.plan || task.planApprovedAt) return { status: 409, message: `${taskRef(id)} has no plan waiting for approval` };
     const revision = target.plan;
     if (revision === undefined || revision !== task.planAt) return { status: 409, message: `${taskRef(id)}'s plan changed since you looked; read the new one first` };
+    if (task.review) {
+      // The verdict command reads the decision in its own transaction. Never paste into a live review.
+      const store = openBoardStore();
+      let approved: Task | null;
+      try {
+        approved = store.transaction(() => {
+          const current = getTask(store, id);
+          if (session.live?.status === "asking" || (current?.review?.target?.verdict && session.live?.status === "working")) {
+            throw new ActionError(409, "The session is finishing its review. Try again when it's idle.");
+          }
+          return approvePlan(store, id, revision, new Date().toISOString()) ? current : null;
+        }).immediate();
+      } finally {
+        store.close();
+      }
+      if (!approved) return { status: 409, message: "This intent is no longer awaiting approval. Refresh the card." };
+      if (session.live?.status !== "working") {
+        try {
+          await promptSession(session.sessionFile, session.live, session.name, refreshPrompt(approved));
+        } catch {
+          return { status: 409, message: "Intent saved. Press Refresh on the task to resume the review." };
+        }
+      }
+      return { status: 200, message: `Approved intent for ${taskRef(id)}` };
+    }
     const reopened = await promptSession(session.sessionFile, session.live, session.name, approvePrompt(task));
     const store = openBoardStore();
     try {
@@ -393,6 +421,7 @@ async function runSessionAction(action: SessionAction, sessionFile: string | und
 
 /** A task as the board's New Task sheet sends it: what you want done, which relay names it from. */
 export interface NewTaskRequest {
+  reviewLink?: string;
   details: string;
   /** Screenshots pasted into its details, saved for its agent to read. */
   images: UploadedImage[];
@@ -410,14 +439,14 @@ const NEW_TASK_FOLDER = "/tmp";
 
 /** Creates a task from the board, naming it in the background and starting a session on it when asked. */
 export async function createTaskFromBoard(request: NewTaskRequest): Promise<BoardActionResult & { task?: number }> {
-  const written = request.details.trim();
+  const written = request.reviewLink ? `Review ${request.reviewLink}` : request.details.trim();
   if (!written) return { status: 400, message: "say what you want done" };
   if (request.model && !(await listModels()).some((option) => option.selector === request.model)) {
     return { status: 400, message: `omp has no model ${request.model}` };
   }
   // Its screenshots go below what you wrote, one "[Attached image: <path>]" line each, like the phone's.
   const attachments = (await saveUploadedImages(request.images)).join("\n");
-  const details = [written, attachments].filter(Boolean).join("\n\n");
+  const details = [request.details.trim(), attachments].filter(Boolean).join("\n\n");
   const title = provisionalTitle(written);
   const at = new Date().toISOString();
   const db = openBoardStore();
@@ -429,6 +458,7 @@ export async function createTaskFromBoard(request: NewTaskRequest): Promise<Boar
       stage: "idea",
       status: null,
       approvePlan: request.approvePlan,
+      reviewLink: request.reviewLink,
       cwd: NEW_TASK_FOLDER,
       model: request.model ?? null,
       thinkingLevel: request.thinkingLevel ?? null,
@@ -438,7 +468,7 @@ export async function createTaskFromBoard(request: NewTaskRequest): Promise<Boar
     db.close();
   }
   notifyBoardChanged({ wakeWorkstreams: true });
-  void nameTask(task.id, written, title);
+  void nameTask(task.id, request.reviewLink ? `${written}\n${request.details}` : written, title);
   if (!request.start) return { status: 200, message: `Saved ${taskRef(task.id)} in Ideas`, task: task.id };
   try {
     const message = await startTask(task);
@@ -556,14 +586,17 @@ export function parseNewTask(body: Record<string, unknown>): NewTaskRequest {
     if (typeof value !== "string") throw new Error(`${key} must be text`);
     return value;
   };
-  const details = text("details")?.trim();
-  if (!details) throw new Error("missing details");
+  const details = text("details")?.trim() ?? "";
+  const reviewLink = text("reviewLink")?.trim();
+  if (reviewLink !== undefined && !isReviewLink(reviewLink)) throw new Error("Paste a GitHub pull request or Slack message link");
+  if (!details && !reviewLink) throw new Error("missing details");
   const thinkingLevel = text("thinkingLevel") || undefined;
   if (thinkingLevel && THINKING_LEVELS[thinkingLevel] !== true) throw new Error(`unknown thinking level: ${thinkingLevel}`);
   return {
     details,
     images: parseUploadedImages(body.images),
-    approvePlan: body.approvePlan === true,
+    reviewLink,
+    approvePlan: !!reviewLink || body.approvePlan === true,
     start: body.start === true,
     model: text("model") || undefined,
     thinkingLevel,

@@ -396,9 +396,9 @@ final class BoardModel {
         actionError = nil
         defer { sending.remove(key) }
         do {
-            // Approving names the plan on screen; refreshes hold off while a control is confirmed or sent, so it's the one you read.
-            var plan: String?
-            if action.action == "approve-plan", case .task(let id) = target {
+            // A board update may have arrived while confirming. Send the revision on the button we clicked.
+            var plan = action.planRevision
+            if plan == nil, action.action == "approve-plan", case .task(let id) = target {
                 plan = taskColumns.lazy.flatMap(\.cards).first { $0.id == id }?.plan?.revision
             }
             let opensInline = ["open", "open-session", "resume", "send-back"].contains(action.action)

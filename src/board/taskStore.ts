@@ -20,8 +20,15 @@ export type BlockedOn = (typeof BLOCKERS)[number];
 export type WaitKind = "people" | "hold";
 const BLOCKED_ON_CHECK = `CHECK (blocked_on IN (${BLOCKERS.map((on) => `'${on}'`).join(", ")}))`;
 
+/** The target is external: never put it in task_prs, which tracks work we own. */
+export interface Review {
+  link: string;
+  target?: { pr: string; head: string; verdict?: "passed" | "blockers" };
+}
+
 export interface Task {
   id: number;
+  review?: Review;
   title: string;
   /** What you asked for, as you wrote it; null when the title says it all. Tasks made on the board are named from it. */
   details: string | null;
@@ -119,6 +126,7 @@ export interface TaskPr {
 
 interface TaskRow {
   id: number;
+  review: string | null;
   title: string;
   details: string | null;
   stage: TaskStage;
@@ -160,6 +168,7 @@ export function createTaskTables(db: Database): void {
     blocked_reason TEXT,
     blocked_at TEXT,
     approve_plan INTEGER NOT NULL,
+    review TEXT,
     plan TEXT,
     plan_at TEXT,
     plan_approved_at TEXT,
@@ -177,6 +186,7 @@ export function createTaskTables(db: Database): void {
   )`);
   // Tasks went straight to done before you checked them.
   const taskColumns = db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('tasks')").all();
+  if (!taskColumns.some((column) => column.name === "review")) db.run("ALTER TABLE tasks ADD COLUMN review TEXT");
   if (!taskColumns.some((column) => column.name === "finished_at")) {
     db.run("ALTER TABLE tasks ADD COLUMN finished_at TEXT");
     db.run("ALTER TABLE tasks ADD COLUMN finish_note TEXT");
@@ -295,6 +305,7 @@ function toTask(row: TaskRow): Task {
     blockedReason: row.blocked_reason,
     blockedAt: row.blocked_at,
     approvePlan: row.approve_plan === 1,
+    review: row.review ? JSON.parse(row.review) : undefined,
     plan: row.plan,
     planAt: row.plan_at,
     planApprovedAt: row.plan_approved_at,
@@ -317,6 +328,7 @@ function addEvent(db: Database, taskId: number, at: string, kind: TaskEventKind,
 }
 
 export interface NewTask {
+  reviewLink?: string;
   title: string;
   details: string | null;
   stage: TaskStage;
@@ -333,8 +345,8 @@ export function createTask(db: Database, task: NewTask): Task {
   return db.transaction(() => {
     const row = db
       .query<TaskRow, Record<string, string | number | null>>(
-        `INSERT INTO tasks (title, details, stage, status, status_at, approve_plan, cwd, model, thinking_level, created_at, updated_at, done_at)
-         VALUES ($title, $details, $stage, $status, $statusAt, $approvePlan, $cwd, $model, $thinkingLevel, $at, $at, $doneAt) RETURNING *`,
+        `INSERT INTO tasks (title, details, stage, status, status_at, approve_plan, review, cwd, model, thinking_level, created_at, updated_at, done_at)
+         VALUES ($title, $details, $stage, $status, $statusAt, $approvePlan, $review, $cwd, $model, $thinkingLevel, $at, $at, $doneAt) RETURNING *`,
       )
       .get({
         $title: task.title,
@@ -342,7 +354,8 @@ export function createTask(db: Database, task: NewTask): Task {
         $stage: task.stage,
         $status: task.status,
         $statusAt: task.status ? task.at : null,
-        $approvePlan: task.approvePlan ? 1 : 0,
+        $approvePlan: task.reviewLink || task.approvePlan ? 1 : 0,
+        $review: task.reviewLink ? JSON.stringify({ link: task.reviewLink }) : null,
         $cwd: task.cwd,
         $model: task.model ?? null,
         $thinkingLevel: task.thinkingLevel ?? null,
@@ -489,14 +502,20 @@ export function resumeTask(db: Database, id: number, at: string): void {
 }
 
 /** Records the agent's plan. A new plan needs approving afresh, even after an earlier one was approved. */
-export function recordPlan(db: Database, id: number, plan: string, at: string): Task {
+export function recordPlan(db: Database, id: number, plan: string, at: string, target?: { pr: string; head: string }): Task {
   return db.transaction(() => {
     const task = getTask(db, id);
     if (!task) throw new Error(`no task T-${id}`);
+    if (task.review) {
+      if (!target) throw new Error("use relay task review to record the PR intent");
+      // Even two briefs written in the same millisecond must have distinct approval buttons.
+      if (task.planAt && at <= task.planAt) at = new Date(Date.parse(task.planAt) + 1).toISOString();
+      db.query("UPDATE tasks SET review = ?, approve_plan = 1 WHERE id = ?").run(JSON.stringify({ link: task.review.link, target }), id);
+    }
     // Planning is the plan stage, unless the task is already past it (a plan revised mid-way).
     const stage = TASK_STAGES.indexOf(task.stage) < TASK_STAGES.indexOf("plan") ? "plan" : task.stage;
     db.query("UPDATE tasks SET plan = ?, plan_at = ?, plan_approved_at = NULL, stage = ?, updated_at = ? WHERE id = ?").run(plan, at, stage, at, id);
-    addEvent(db, id, at, "plan", stage, null);
+    addEvent(db, id, at, "plan", stage, task.review ? "Wrote the PR intent" : null);
     return getTask(db, id)!;
   })();
 }
@@ -508,10 +527,11 @@ export function recordPlan(db: Database, id: number, plan: string, at: string): 
 export function approvePlan(db: Database, id: number, revision: string, at: string): boolean {
   return db.transaction(() => {
     const task = getTask(db, id);
-    if (!task?.plan || task.planAt !== revision) return false;
+    if (!task?.plan || task.planAt !== revision || task.planApprovedAt || !task.approvePlan) return false;
+    if (task.review && (!task.review.target || task.pausedAt || task.finishedAt || task.stage === "done")) return false;
     const stage = TASK_STAGES.indexOf(task.stage) < TASK_STAGES.indexOf("doing") ? "doing" : task.stage;
     db.query("UPDATE tasks SET plan_approved_at = ?, stage = ?, updated_at = ? WHERE id = ?").run(at, stage, at, id);
-    addEvent(db, id, at, "plan-approved", stage, null);
+    addEvent(db, id, at, "plan-approved", stage, task.review ? "You approved the PR intent" : null);
     return true;
   })();
 }
@@ -590,7 +610,7 @@ export function updateTask(db: Database, id: number, patch: TaskUpdate): Task {
     const titleChanged = nextTitle !== task.title;
     const nextDetails = patch.details !== undefined ? patch.details : task.details;
     const detailsChanged = nextDetails !== task.details;
-    const nextApprovePlan = patch.approvePlan !== undefined ? patch.approvePlan : task.approvePlan;
+    const nextApprovePlan = task.review ? task.approvePlan : patch.approvePlan ?? task.approvePlan;
     const approvePlanChanged = nextApprovePlan !== task.approvePlan;
     const nextModel = patch.model !== undefined ? patch.model : task.model;
     const nextThinkingLevel = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.thinkingLevel;

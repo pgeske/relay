@@ -79,6 +79,7 @@ struct TaskCard: Decodable, Sendable, Identifiable {
     var details: String?
     /// Whether the agent pauses for plan approval before carrying out the task.
     var approvePlan: Bool?
+    var reviewLink: String?
     /// Model (`provider/id`) its sessions start on; nil for omp's default.
     var model: String?
     /// Thinking level its sessions start on; nil for omp's default.
@@ -228,6 +229,7 @@ enum ActionTarget: Hashable, Sendable {
 /// A task as the New Task sheet sends it. It has no title: relay names it from its details.
 struct NewTask: Encodable, Sendable {
     var details: String
+    var reviewLink: String?
     /// Screenshots pasted into its details; the server saves them and lists their paths in its details.
     var images: [Image]
     var approvePlan: Bool

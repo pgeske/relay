@@ -113,6 +113,7 @@ export interface TaskInputs {
 }
 
 export interface TaskActionView {
+  planRevision?: string;
   action: TaskAction | SessionAction;
   label: string;
   hint: string;
@@ -185,6 +186,7 @@ export interface RelatedTaskView extends RelatedTask {
 }
 
 export interface TaskCardView {
+  reviewLink?: string;
   id: number;
   /** "T-12": what the card's actions and the CLI name. */
   ref: string;
@@ -426,6 +428,13 @@ export function placeTask(task: Task, sessions: TaskSessionLink[], prs: TaskPrPl
   const asking = onTask.find((session) => session.live?.status === "asking");
   if (asking) return place("you", "Answer the agent's question", asking.activeAt ?? task.updatedAt);
   const working = onTask.find((session) => session.live?.status === "working");
+  if (task.review && task.approvePlan && task.plan && !task.planApprovedAt && !task.finishedAt) {
+    const passed = task.review.target?.verdict === "passed";
+    if (!working || !passed) {
+      const reason = passed ? "Review passed · Approve intent" : "Review underway · Approve intent";
+      return { ...place("you", reason, task.planAt ?? task.updatedAt, task.planAt), quick: true };
+    }
+  }
   if (working) return place("agent", null, working.activeAt ?? task.updatedAt);
   if (task.finishedAt) return { ...place("you", "Look it over, then ship it", task.finishedAt, task.finishedAt), delivered: true, quick: true };
 
@@ -531,8 +540,8 @@ const EVENT_TEXT: Record<TaskEvent["kind"], (event: TaskEvent) => string> = {
   "in-progress": (event) => `In progress${event.text ? `: ${event.text}` : ""}`,
   bumped: (event) => `Bumped${event.text ? `: ${event.text}` : ""}`,
   unblocked: () => "Unblocked",
-  plan: () => "Wrote a plan",
-  "plan-approved": () => "You approved the plan",
+  plan: (event) => event.text ?? "Wrote a plan",
+  "plan-approved": (event) => event.text ?? "You approved the plan",
   finished: (event) => (event.text ? `Delivered: ${event.text}` : "Delivered"),
   "sent-back": () => "You sent it back: not yet",
   paused: () => "You blocked it",
@@ -574,14 +583,17 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
         running: primary ? null : "Starting…",
       }),
     );
-    // While the agent works, the card says so, so its footer stays free for a step forward.
-  } else if (task.approvePlan && task.plan && !task.planApprovedAt && task.stage !== "done" && placement.turn !== "agent") {
-    steps.push(
-      action("approve-plan", "Approve Plan", "Tell the task's session to carry out its plan", {
-        confirm: { title: `Approve the plan for ${ref}?`, message: "Tells the task's session to go ahead and carry it out.", button: "Approve", destructive: false },
-        running: "Agent working…",
-      }),
-    );
+  } else if (task.approvePlan && task.plan && !task.planApprovedAt && task.stage !== "done" && placement.turn !== "agent" && !placement.delivered) {
+    const intent = !!task.review;
+    const label = intent ? "Approve Intent" : "Approve Plan";
+    const hint = intent ? "Allow GitHub approval of this revision only if the independent review passes." : "Tell the task's session to carry out its plan";
+    steps.push(action("approve-plan", label, hint, {
+      planRevision: task.planAt ?? "",
+      confirm: intent
+        ? { title: `Approve the intent for ${ref}?`, message: hint, button: label, destructive: false }
+        : { title: `Approve the plan for ${ref}?`, message: "Tells the task's session to go ahead and carry it out.", button: "Approve", destructive: false },
+      running: "Agent working…",
+    }));
   } else if (placement.delivered) {
     // No confirm: Reopen undoes it, and omp keeps the closed sessions' conversations.
     steps.push(
@@ -637,6 +649,7 @@ function taskCard(task: Task, inputs: TaskInputs, places: Map<string, PrPlace>, 
     neededBy: (inputs.relations.get(task.id)?.neededBy ?? []).map(withHue),
     details: task.details,
     approvePlan: task.approvePlan,
+    reviewLink: task.review?.link,
     model: task.model,
     thinkingLevel: task.thinkingLevel,
     hue: taskHue(task.id),

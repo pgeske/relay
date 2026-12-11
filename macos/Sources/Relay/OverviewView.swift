@@ -528,16 +528,16 @@ private struct OverviewRow: View {
             let sending = model.isSending(step, on: .task(card.id))
             if step.action == "approve-plan", let plan = card.plan {
                 RowActionButton(
-                    title: "Review Plan",
+                    title: card.reviewLink == nil ? "Review Plan" : "Review Intent",
                     symbol: "list.number",
                     tint: step.tint,
                     sending: sending,
-                    help: "Read the plan before approving it"
+                    help: step.hint
                 ) {
                     showingPlan = true
                 }
                 .popover(isPresented: $showingPlan, arrowEdge: .bottom) {
-                    NotePopover(note: Note(symbol: "list.number", title: "Plan", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showingPlan)
+                    NotePopover(note: Note(symbol: "list.number", title: card.reviewLink == nil ? "Plan" : "PR Intent", text: plan.text, at: plan.at, steps: ["approve-plan"]), card: card, isPresented: $showingPlan)
                 }
             } else if step.action == "ship", let finish = card.finish, finish.awaiting {
                 RowActionButton(

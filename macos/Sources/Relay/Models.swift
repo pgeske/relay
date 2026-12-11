@@ -122,6 +122,7 @@ enum Tone: String, Decodable, Sendable {
 
 /// A control on a card: `POST /api/board/actions/<action>` with the card's ref.
 struct BoardAction: Decodable, Sendable, Hashable {
+    var planRevision: String?
     var action: String
     var label: String
     var hint: String
