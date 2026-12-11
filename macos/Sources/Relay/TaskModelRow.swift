@@ -120,8 +120,6 @@ private struct TaskModelPopover: View {
                             pending = change
                         } else {
                             close()
-                            guard draft != card.model || level != card.thinkingLevel else { return }
-                            Task { [draft, level] in await board.updateTaskModel(card.id, model: draft, thinkingLevel: level) }
                         }
                     }
                 }
@@ -130,6 +128,13 @@ private struct TaskModelPopover: View {
             }
         }
         .task(id: card.hasModelSession) { await load() }
+        .onDisappear {
+            // A thinking-only launch choice doesn't trigger the picker's model callback.
+            // Live sessions must always go through the explicit confirmation above.
+            guard ready, current == nil, !card.hasModelSession,
+                  draft != card.model || level != card.thinkingLevel else { return }
+            Task { [draft, level] in await board.updateTaskModel(card.id, model: draft, thinkingLevel: level) }
+        }
     }
 
     private func load() async {
